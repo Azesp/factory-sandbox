@@ -11,6 +11,6 @@ concurrency:
 jobs:
   # Validate private workflow access after organization sharing is enabled.
   test:
-    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@03baca526b1823d5ad89ea947b305593e8937ef6
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@df0abe8755b8d34c7ec90d53d994b5dbee4a31f6
     with:
       solution: tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj
