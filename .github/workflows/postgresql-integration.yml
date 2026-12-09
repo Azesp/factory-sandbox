@@ -1,0 +1,18 @@
+name: PostgreSQL integration
+on:
+  pull_request:
+    paths:
+      - 'tests/Azesp.PostgreSql.Tests/**'
+      - '.github/workflows/postgresql-integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/Azesp.PostgreSql.Tests/**'
+      - '.github/workflows/postgresql-integration.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@03baca526b1823d5ad89ea947b305593e8937ef6
+    with:
+      solution: tests/Azesp.PostgreSql.Tests/Azesp.PostgreSql.Tests.csproj
