@@ -1,0 +1,22 @@
+name: Validate negative acceptance evidence
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify recorded cross-repository negative executions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for run in 48443067821 48443067921; do
+            gh api "repos/$REPO/actions/runs/$run/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | @tsv' > jobs.tsv
+            grep -Fx "$(printf 'fixture\tsuccess')" jobs.tsv
+            grep -Fx "$(printf 'negative / consolidate\tfailure')" jobs.tsv
+            grep -Fx "$(printf 'verify\tsuccess')" jobs.tsv
+          done
