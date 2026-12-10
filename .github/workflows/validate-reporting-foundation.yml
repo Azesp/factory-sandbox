@@ -25,9 +25,6 @@ jobs:
           retention-days: 14
   consolidate:
     needs: fixture
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@77b5d3e31cd19481713398ca281145e8a2a1b33b
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@38a03bcfbf396e22409ca06ba3b67bc9768d778e
     with:
       expected-categories: database
-      contract-ref: 77b5d3e31cd19481713398ca281145e8a2a1b33b
-    secrets:
-      contract-read-token: ${{ secrets.AZESP_CONTRACT_READ_TOKEN }}
