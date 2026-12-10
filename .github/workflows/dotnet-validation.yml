@@ -9,8 +9,8 @@ concurrency:
   group: sandbox-dotnet-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Validate private workflow access after organization sharing is enabled.
+  # Validate native MTP across repositories.
   test:
-    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@df0abe8755b8d34c7ec90d53d994b5dbee4a31f6
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
     with:
       solution: tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj
