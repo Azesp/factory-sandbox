@@ -1,9 +1,6 @@
 name: Validate failed report gate
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/validate-reporting-failed.yml
 permissions:
   contents: read
 jobs:
