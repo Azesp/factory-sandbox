@@ -1,0 +1,33 @@
+name: Validate reporting foundation
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/validate-reporting-foundation.yml
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir -p fixture
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = {"schemaVersion":"1.0","runId":"factory-acceptance","status":"passed","durationMs":0,"summary":{"total":1,"passed":1,"failed":0,"warnings":0,"skipped":0},"findings":[],"artifacts":[],"qualityGate":{"passed":True},"tool":{"name":"Factory Sandbox","version":"1.0"},"category":"database"}
+          Path("fixture/report.json").write_text(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quality-report-database
+          path: fixture/
+          retention-days: 14
+  consolidate:
+    needs: fixture
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@77b5d3e31cd19481713398ca281145e8a2a1b33b
+    with:
+      expected-categories: database
+      contract-ref: 77b5d3e31cd19481713398ca281145e8a2a1b33b
+    secrets:
+      contract-read-token: ${{ secrets.AZESP_CONTRACT_READ_TOKEN }}
