@@ -1,42 +1,440 @@
+# Validation branch only. Close its PR unmerged after evidence capture.
 name: Engineering quality
 on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
 permissions:
   contents: read
+env:
+  FIXTURE_MODE: positive
 jobs:
-  build:
-    uses: Azesp/devops/.github/workflows/dotnet-build.yml@4e62e1abbe9a12c8eb9c676b9af3225c3a4e270e
-    with:
-      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-  test:
-    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-    with:
-      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-  quality:
-    uses: Azesp/devops/.github/workflows/dotnet-quality.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-    with:
-      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-  coverage:
-    uses: Azesp/devops/.github/workflows/dotnet-coverage.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-    with:
-      project: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-  dependency-security:
-    uses: Azesp/devops/.github/workflows/dotnet-security.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-    with:
-      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-  sbom:
-    uses: Azesp/devops/.github/workflows/dotnet-sbom.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-    with:
-      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-      contract-ref: f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
-  knowledge:
-    uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@f65ed045cf723c2a12a3e31f892d94289cef93b8
+  produce:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/36-candidate-live-reporting' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Generate synthetic category reports
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          categories = ["build","test","code-quality","coverage","dependency-security","sbom","knowledge"]
+          mode = os.environ["FIXTURE_MODE"]
+          assert mode in {"positive", "failed", "missing", "recovery"}
+          for category in categories:
+              passed = mode != "failed" or category != "test"
+              root = Path("fixture-reports") / category
+              root.mkdir(parents=True)
+              (root / "index.html").write_text(f"<p>{mode}:{category}</p>\n")
+              report = {
+                  "schemaVersion": "1.0", "tool": {"name": "sandbox-fixture", "version": "1"},
+                  "runId": os.environ["GITHUB_RUN_ID"], "category": category,
+                  "status": "passed" if passed else "failed", "durationMs": 100,
+                  "summary": {"total": 1, "passed": int(passed), "failed": int(not passed),
+                              "skipped": 0, "warnings": 0},
+                  "findings": [], "artifacts": [{"type": "html", "path": "index.html"}],
+                  "qualityGate": {"passed": passed},
+              }
+              (root / "report.json").write_text(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-build-${{ github.run_attempt }}
+          path: fixture-reports/build/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.FIXTURE_MODE != 'missing'
+        with:
+          name: quality-report-test-${{ github.run_attempt }}
+          path: fixture-reports/test/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-code-quality-${{ github.run_attempt }}
+          path: fixture-reports/code-quality/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-coverage-${{ github.run_attempt }}
+          path: fixture-reports/coverage/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-dependency-security-${{ github.run_attempt }}
+          path: fixture-reports/dependency-security/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-sbom-${{ github.run_attempt }}
+          path: fixture-reports/sbom/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-report-knowledge-${{ github.run_attempt }}
+          path: fixture-reports/knowledge/
+          retention-days: 1
+          if-no-files-found: error
   consolidate:
-    if: always()
-    needs: [build, test, quality, coverage, dependency-security, sbom, knowledge]
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@9985a028e175469cb470a7a9d2e557fefdd6c28c
-    with:
-      expected-categories: build test code-quality coverage dependency-security sbom knowledge
+    needs: produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Materialize embedded reporting contract
+        run: |
+          mkdir -p reporting/schemas
+          cat > reporting/consolidate.py <<'AZESP_PAYLOAD'
+          import argparse
+          import html
+          import json
+          from pathlib import Path
+          from validate_report import validate
+          
+          def aggregate(root, expected):
+              reports = {}
+              for path in sorted(root.rglob("report.json")):
+                  report = validate(path)
+                  category = report["category"]
+                  if category in reports:
+                      raise ValueError("Duplicate report category: " + category)
+                  reports[category] = report
+              missing = sorted(set(expected) - reports.keys())
+              passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
+              return {"schemaVersion": "1.0", "passed": passed, "missing": missing, "reports": list(reports.values())}
+          
+          def render(result):
+              rows = "".join("<tr><td>" + html.escape(r["category"]) + "</td><td>" + html.escape(r["status"]) + "</td><td>" + str(r["qualityGate"]["passed"]) + "</td></tr>" for r in result["reports"])
+              return '<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title><h1>Engineering quality report</h1><p>Gate: ' + ("PASS" if result["passed"] else "FAIL") + "</p><p>Missing: " + html.escape(", ".join(result["missing"])) + "</p><table><thead><tr><th>Category</th><th>Status</th><th>Gate passed</th></tr></thead><tbody>" + rows + "</tbody></table></html>"
+          
+          if __name__ == "__main__":
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--input", type=Path, required=True)
+              parser.add_argument("--output", type=Path, required=True)
+              parser.add_argument("--expected", nargs="+", required=True)
+              args = parser.parse_args()
+              result = aggregate(args.input, args.expected)
+              args.output.mkdir(parents=True, exist_ok=True)
+              (args.output / "summary.json").write_text(json.dumps(result, indent=2))
+              (args.output / "index.html").write_text(render(result))
+              raise SystemExit(0 if result["passed"] else 1)
+          AZESP_PAYLOAD
+          cat > reporting/validate_report.py <<'AZESP_PAYLOAD'
+          import json
+          import sys
+          from pathlib import Path
+          from jsonschema import Draft202012Validator
+          
+          def validate(path):
+              path = Path(path)
+              if path.stat().st_size > 2_000_000:
+                  raise ValueError("Report exceeds size limit")
+              report = json.loads(path.read_text(encoding="utf-8"))
+              schema = json.loads((Path(__file__).parent / "schemas/report-v1.schema.json").read_text())
+              Draft202012Validator(schema).validate(report)
+              s = report["summary"]
+              if s["total"] != s["passed"] + s["failed"] + s["skipped"]:
+                  raise ValueError("Inconsistent test counts")
+              if report["qualityGate"]["passed"] and (report["status"] != "passed" or s["failed"]):
+                  raise ValueError("Inconsistent quality gate")
+              root = path.resolve().parent
+              for artifact in report["artifacts"]:
+                  target = (root / artifact["path"]).resolve()
+                  if not target.is_relative_to(root) or not target.is_file():
+                      raise ValueError("Invalid or missing artifact")
+              return report
+          
+          if __name__ == "__main__":
+              try:
+                  validate(sys.argv[1])
+              except Exception:
+                  sys.exit("Report validation failed")
+              print("Report validation passed")
+          AZESP_PAYLOAD
+          cat > reporting/schemas/report-v1.schema.json <<'AZESP_PAYLOAD'
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Azesp engineering report v1",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "tool",
+              "runId",
+              "category",
+              "status",
+              "durationMs",
+              "summary",
+              "findings",
+              "artifacts",
+              "qualityGate"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "const": "1.0"
+              },
+              "tool": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped",
+                  "error"
+                ]
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "summary": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "total",
+                  "passed",
+                  "failed",
+                  "warnings",
+                  "skipped"
+                ],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "passed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "warnings": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "findings": {
+                "type": "array",
+                "maxItems": 10000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "severity",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "severity": {
+                      "enum": [
+                        "info",
+                        "low",
+                        "medium",
+                        "high",
+                        "critical"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 2000
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "type",
+                    "path"
+                  ],
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "json",
+                        "html",
+                        "trx",
+                        "junit",
+                        "sarif",
+                        "cobertura",
+                        "other"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$"
+                    }
+                  }
+                }
+              },
+              "qualityGate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "passed"
+                ],
+                "properties": {
+                  "passed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+          AZESP_PAYLOAD
+          cat > reporting/requirements.txt <<'AZESP_PAYLOAD'
+          jsonschema==4.25.1
+          AZESP_PAYLOAD
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: quality-report-*
+          path: incoming
+          merge-multiple: false
+      - name: Aggregate evidence
+        env:
+          EXPECTED: build test code-quality coverage dependency-security sbom knowledge
+        run: |
+          python3 -m venv "$RUNNER_TEMP/report-env"
+          "$RUNNER_TEMP/report-env/bin/pip" install -r reporting/requirements.txt
+          read -r -a categories <<< "$EXPECTED"
+          "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected "${categories[@]}"
+      - name: Bundle validated report evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, zipfile, re
+          root = pathlib.Path("incoming").resolve()
+          out = pathlib.Path("consolidated")
+          summary = out / "summary.json"
+          if not summary.is_file():
+              raise SystemExit("Validated summary missing")
+          result = json.loads(summary.read_text())
+          files = [(summary, "summary.json"), (out / "index.html", "index.html")]
+          for report_path in sorted(root.rglob("report.json")):
+              report = json.loads(report_path.read_text())
+              if report not in result["reports"]:
+                  raise SystemExit("Unvalidated report")
+              files.append((report_path, "reports/" + report["category"] + "/report.json"))
+              for artifact in report["artifacts"]:
+                  target = (report_path.parent / artifact["path"]).resolve()
+                  if not target.is_relative_to(report_path.parent.resolve()) or not target.is_file():
+                      raise SystemExit("Invalid artifact path")
+                  files.append((target, "reports/" + report["category"] + "/" + artifact["path"]))
+          if len(files) > 1000 or sum(p.stat().st_size for p, _ in files) > 100_000_000:
+              raise SystemExit("Evidence bundle exceeds limits")
+          # Defense in depth: reject recognizable credential material; producers must redact first.
+          patterns = [rb"AZESP_SYNTHETIC_[a-f0-9]{32}", rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----", rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{30,}", rb"(?i)authorization[\x22\x27\s:]+bearer\s+[A-Za-z0-9._~+/=-]{16,}"]
+          for source, _ in files:
+              data = source.read_bytes()
+              if any(re.search(pattern, data) for pattern in patterns):
+                  raise SystemExit("Potential credential material in evidence; bundle withheld")
+          names = [name for _, name in files]
+          if len(names) != len(set(names)):
+              raise SystemExit("Duplicate bundle member")
+          bundle = pathlib.Path("evidence-bundle")
+          bundle.mkdir(exist_ok=True)
+          with zipfile.ZipFile(bundle / "all-reports.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for source, name in files:
+                  archive.write(source, name)
+          PY
+      - name: Verify exact fixture bundle and summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, zipfile
+          from pathlib import Path
+          mode = os.environ["FIXTURE_MODE"]
+          summary = json.loads(Path("consolidated/summary.json").read_text())
+          by_category = {report["category"]: report for report in summary["reports"]}
+          expected = set(["build","test","code-quality","coverage","dependency-security","sbom","knowledge"])
+          missing = ["test"] if mode == "missing" else []
+          assert set(by_category) == expected - set(missing)
+          assert summary["missing"] == missing
+          assert summary["passed"] is (mode in {"positive", "recovery"})
+          with zipfile.ZipFile("evidence-bundle/all-reports.zip") as archive:
+              assert set(archive.namelist()) == {"summary.json", "index.html"} | {
+                  f"reports/{category}/{file}" for category in by_category
+                  for file in ("report.json", "index.html")
+              }
+              for category, report in by_category.items():
+                  assert report["runId"] == os.environ["GITHUB_RUN_ID"]
+                  assert report["qualityGate"]["passed"] is (mode != "failed" or category != "test")
+                  assert archive.read(f"reports/{category}/index.html").decode() == f"<p>{mode}:{category}</p>\n"
+          print(f"{mode}: exact run, category summary, and bundle contents verified")
+          PY
+      - name: Publish summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("consolidated/summary.json")
+          if not path.is_file():
+              raise SystemExit("Consolidated evidence missing")
+          result = json.loads(path.read_text())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("## Engineering quality gate", file=f)
+              print("PASS" if result["passed"] else "FAIL", file=f)
+              for report in result["reports"]:
+                  print(f"- {report['category']}: {report['status']}", file=f)
+              for category in result["missing"]:
+                  print(f"- Missing: {category}", file=f)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: engineering-evidence-${{ github.run_attempt }}
+          path: evidence-bundle/all-reports.zip
+          retention-days: 1
+          if-no-files-found: error
