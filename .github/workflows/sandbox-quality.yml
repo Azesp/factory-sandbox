@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  FIXTURE_MODE: positive
+  FIXTURE_MODE: failed
 jobs:
   produce:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/36-candidate-live-reporting' }}
