@@ -1,0 +1,2 @@
+#warning AZESP synthetic build warning acceptance fixture
+#error AZESP synthetic build error acceptance fixture
