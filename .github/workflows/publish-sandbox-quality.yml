@@ -9,7 +9,7 @@ permissions:
   pull-requests: write
 jobs:
   publish:
-    uses: Azesp/devops/.github/workflows/publish-quality-comment.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    uses: Azesp/devops/.github/workflows/publish-quality-comment.yml@b94888cd58b2780cc4db06fdc66d122ba7f9b211
     with:
       source-workflow: Engineering quality
       source-workflow-path: .github/workflows/sandbox-quality.yml
