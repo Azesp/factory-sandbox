@@ -1,0 +1,22 @@
+name: Security adapter acceptance
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  secrets:
+    uses: Azesp/devops/.github/workflows/secret-scan.yml@bed280c73dca0243533b909eddfb7c246b55b7ec
+    with:
+      gitleaks-image: ghcr.io/gitleaks/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+  sast:
+    uses: Azesp/devops/.github/workflows/sast.yml@bed280c73dca0243533b909eddfb7c246b55b7ec
+    with:
+      scanner-image: semgrep/semgrep@sha256:8a93e2e3652eb807cc884e8e7bb4ee81bde27fbe8f6e01ac344b918b0f5eed2b
+      rules-path: security/rules/csharp.yml
+  consolidate:
+    if: always()
+    needs: [secrets, sast]
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@bed280c73dca0243533b909eddfb7c246b55b7ec
+    with:
+      expected-categories: secret-scan sast
