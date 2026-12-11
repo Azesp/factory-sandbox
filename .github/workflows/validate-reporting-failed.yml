@@ -1,6 +1,9 @@
 name: Validate failed report gate
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/validate-reporting-failed.yml'
 permissions:
   contents: read
 jobs:
@@ -21,7 +24,7 @@ jobs:
           path: fixture/
   negative:
     needs: fixture
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@38a03bcfbf396e22409ca06ba3b67bc9768d778e
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       expected-categories: database
   verify:
