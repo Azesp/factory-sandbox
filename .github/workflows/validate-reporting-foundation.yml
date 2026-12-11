@@ -18,17 +18,26 @@ jobs:
           report = {"schemaVersion":"1.0","runId":__import__("os").environ["GITHUB_RUN_ID"],"status":"passed","durationMs":0,"summary":{"total":1,"passed":1,"failed":0,"warnings":0,"skipped":0},"findings":[],"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":True},"tool":{"name":"Factory Sandbox","version":"1.0"},"category":"database"}
           Path("fixture/report.json").write_text(json.dumps(report))
           Path("fixture/metrics.json").write_text(json.dumps({"scriptsExecuted":1,"failed":0}))
+          api = dict(report, category="api", summary={"total":2,"passed":2,"failed":0,"warnings":0,"skipped":0}, durationMs=125)
+          Path("api-fixture").mkdir()
+          Path("api-fixture/report.json").write_text(json.dumps(api))
+          Path("api-fixture/metrics.json").write_text(json.dumps({"endpoint":"/fixture","assertions":2,"passed":2,"durationMs":125}))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: quality-report-database-${{ github.run_attempt }}
           path: fixture/
           retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quality-report-api-${{ github.run_attempt }}
+          path: api-fixture/
+          retention-days: 14
   consolidate:
     needs: fixture
     uses: Azesp/devops/.github/workflows/consolidated-report.yml@b94888cd58b2780cc4db06fdc66d122ba7f9b211
     with:
-      expected-categories: database
+      expected-categories: database api
 
   verify:
     needs: consolidate
@@ -59,4 +68,6 @@ jobs:
               assert archive.testzip() is None
               assert {"summary.json","index.html","reports/database/report.json","reports/database/metrics.json"} <= set(archive.namelist())
               assert json.loads(archive.read("reports/database/metrics.json"))["scriptsExecuted"] == 1
+              api = json.loads(archive.read("reports/api/metrics.json"))
+              assert api["assertions"] == api["passed"] == 2 and api["durationMs"] == 125
           PY
