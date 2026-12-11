@@ -15,17 +15,18 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          report = {"schemaVersion":"1.0","runId":"factory-acceptance","status":"passed","durationMs":0,"summary":{"total":1,"passed":1,"failed":0,"warnings":0,"skipped":0},"findings":[],"artifacts":[],"qualityGate":{"passed":True},"tool":{"name":"Factory Sandbox","version":"1.0"},"category":"database"}
+          report = {"schemaVersion":"1.0","runId":__import__("os").environ["GITHUB_RUN_ID"],"status":"passed","durationMs":0,"summary":{"total":1,"passed":1,"failed":0,"warnings":0,"skipped":0},"findings":[],"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":True},"tool":{"name":"Factory Sandbox","version":"1.0"},"category":"database"}
           Path("fixture/report.json").write_text(json.dumps(report))
+          Path("fixture/metrics.json").write_text(json.dumps({"scriptsExecuted":1,"failed":0}))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: quality-report-database
+          name: quality-report-database-${{ github.run_attempt }}
           path: fixture/
           retention-days: 14
   consolidate:
     needs: fixture
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@b94888cd58b2780cc4db06fdc66d122ba7f9b211
     with:
       expected-categories: database
 
@@ -45,4 +46,17 @@ jobs:
           assert result['passed'] is True
           assert result['missing'] == []
           assert Path('evidence/index.html').is_file()
+          PY
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-evidence-${{ github.run_attempt }}
+          path: bundle
+      - run: |
+          python3 - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile("bundle/all-reports.zip") as archive:
+              assert archive.testzip() is None
+              assert {"summary.json","index.html","reports/database/report.json","reports/database/metrics.json"} <= set(archive.namelist())
+              assert json.loads(archive.read("reports/database/metrics.json"))["scriptsExecuted"] == 1
           PY
