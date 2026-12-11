@@ -32,9 +32,11 @@ jobs:
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
       contract-ref: f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+  knowledge:
+    uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@f65ed045cf723c2a12a3e31f892d94289cef93b8
   consolidate:
     if: always()
-    needs: [build, test, quality, coverage, dependency-security, sbom]
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@b94888cd58b2780cc4db06fdc66d122ba7f9b211
+    needs: [build, test, quality, coverage, dependency-security, sbom, knowledge]
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@9985a028e175469cb470a7a9d2e557fefdd6c28c
     with:
-      expected-categories: build test code-quality coverage dependency-security sbom
+      expected-categories: build test code-quality coverage dependency-security sbom knowledge
