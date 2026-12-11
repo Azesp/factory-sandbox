@@ -1,16 +1,9 @@
-name: Publish engineering quality
+name: Retired standalone knowledge publisher
 on:
-  workflow_run:
-    workflows: [Project knowledge]
-    types: [completed]
-permissions:
-  contents: read
-  actions: read
-  pull-requests: write
+  workflow_dispatch:
+permissions: {}
 jobs:
-  publish:
-    uses: Azesp/devops/.github/workflows/publish-quality-comment.yml@9985a028e175469cb470a7a9d2e557fefdd6c28c
-    with:
-      source-workflow: Project knowledge
-      source-workflow-path: .github/workflows/project-knowledge.yml
-      expected-categories: knowledge
+  retired:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Knowledge reporting is consolidated into Engineering quality; no PR comment is written here.'
