@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    uses: Azesp/devops/.github/workflows/dotnet-build.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    uses: Azesp/devops/.github/workflows/dotnet-build.yml@4e62e1abbe9a12c8eb9c676b9af3225c3a4e270e
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   test:
