@@ -7,30 +7,34 @@ on:
 permissions:
   contents: read
 jobs:
+  build:
+    uses: Azesp/devops/.github/workflows/dotnet-build.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    with:
+      solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   test:
-    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   quality:
-    uses: Azesp/devops/.github/workflows/dotnet-quality.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/dotnet-quality.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   coverage:
-    uses: Azesp/devops/.github/workflows/dotnet-coverage.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/dotnet-coverage.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       project: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   dependency-security:
-    uses: Azesp/devops/.github/workflows/dotnet-security.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/dotnet-security.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
   sbom:
-    uses: Azesp/devops/.github/workflows/dotnet-sbom.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/dotnet-sbom.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       solution: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
-      contract-ref: 90440a98592dbc0fe36b152b6d3d9b8d51111978
+      contract-ref: f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
   consolidate:
     if: always()
-    needs: [test, quality, coverage, dependency-security, sbom]
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    needs: [build, test, quality, coverage, dependency-security, sbom]
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
-      expected-categories: test code-quality coverage dependency-security sbom
+      expected-categories: build test code-quality coverage dependency-security sbom

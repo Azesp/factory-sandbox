@@ -9,8 +9,8 @@ permissions:
   pull-requests: write
 jobs:
   publish:
-    uses: Azesp/devops/.github/workflows/publish-quality-comment.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
+    uses: Azesp/devops/.github/workflows/publish-quality-comment.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       source-workflow: Engineering quality
       source-workflow-path: .github/workflows/sandbox-quality.yml
-      expected-categories: test code-quality coverage dependency-security sbom
+      expected-categories: build test code-quality coverage dependency-security sbom
