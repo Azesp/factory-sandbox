@@ -35,6 +35,6 @@ jobs:
   consolidate:
     if: always()
     needs: [build, test, quality, coverage, dependency-security, sbom]
-    uses: Azesp/devops/.github/workflows/consolidated-report.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    uses: Azesp/devops/.github/workflows/consolidated-report.yml@b94888cd58b2780cc4db06fdc66d122ba7f9b211
     with:
       expected-categories: build test code-quality coverage dependency-security sbom
