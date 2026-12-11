@@ -71,3 +71,41 @@ jobs:
               api = json.loads(archive.read("reports/api/metrics.json"))
               assert api["assertions"] == api["passed"] == 2 and api["durationMs"] == 125
           PY
+
+  verify-negative-products:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: b94888cd58b2780cc4db06fdc66d122ba7f9b211
+          persist-credentials: false
+      - name: Verify failed database and API evidence
+        run: |
+          python3 -m venv "$RUNNER_TEMP/report-env"
+          "$RUNNER_TEMP/report-env/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/report-env/bin/python" - <<'PY'
+          import json, os, pathlib, subprocess, sys, tempfile, textwrap, zipfile
+          workflow = pathlib.Path(".github/workflows/consolidated-report.yml").read_text()
+          script = textwrap.dedent(workflow.split("- name: Bundle validated report evidence",1)[1].split("python3 - <<'PY'\n",1)[1].split("\n          PY",1)[0])
+          consolidate = pathlib.Path("reporting/consolidate.py").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              for category in ("database","api"):
+                  folder = root / "incoming" / category
+                  folder.mkdir(parents=True)
+                  report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"status":"failed","durationMs":125,"summary":{"total":1,"passed":0,"failed":1,"warnings":0,"skipped":0},"findings":[{"code":"FIXTURE_FAILURE","severity":"high","message":"Synthetic execution failure"}],"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":False},"tool":{"name":"Factory Sandbox","version":"1.0"},"category":category}
+                  (folder/"report.json").write_text(json.dumps(report))
+                  (folder/"metrics.json").write_text(json.dumps({"failed":1,"rollback":"completed"} if category=="database" else {"assertions":1,"failed":1,"durationMs":125}))
+              result = subprocess.run([sys.executable,str(consolidate),"--input","incoming","--output","consolidated","--expected","database","api"],cwd=root)
+              assert result.returncode != 0
+              summary = json.loads((root/"consolidated/summary.json").read_text())
+              assert summary["passed"] is False and summary["missing"] == []
+              assert {r["category"] for r in summary["reports"]} == {"database","api"}
+              assert all(r["summary"]["failed"] == 1 for r in summary["reports"])
+              subprocess.run([sys.executable,"-c",script],cwd=root,check=True)
+              with zipfile.ZipFile(root/"evidence-bundle/all-reports.zip") as archive:
+                  assert archive.testzip() is None
+                  assert json.loads(archive.read("reports/database/metrics.json"))["rollback"] == "completed"
+                  assert json.loads(archive.read("reports/api/metrics.json"))["failed"] == 1
+          PY
