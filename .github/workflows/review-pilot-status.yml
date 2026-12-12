@@ -1,0 +1,23 @@
+name: Review pilot status
+on:
+  workflow_dispatch:
+permissions:
+  pull-requests: read
+  statuses: write
+jobs:
+  pilot:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Azesp/factory-sandbox'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish non-authorizing experimental failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api repos/Azesp/factory-sandbox/pulls/40 --jq '.head.sha')
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api repos/Azesp/factory-sandbox/pulls/40 --jq '.state')" == open ]]
+          gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" \
+            -f state=failure -f context='Independent Review Pilot (non-authorizing)' \
+            -f description='Negative pilot fixture; never merge authorization' \
+            --jq '{context,state,sha: .id}'
