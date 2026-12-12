@@ -5,8 +5,6 @@ on:
     branches: [main]
   schedule:
     - cron: '*/15 * * * *'
-  pull_request_review:
-    types: [submitted, edited, dismissed]
   issue_comment:
     types: [created, edited, deleted]
   pull_request_target:
@@ -23,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   invalidate:
-    if: github.repository == 'Azesp/factory-sandbox' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'pull_request_review' && github.event.pull_request.number == 45) || (github.event_name == 'issue_comment' && github.event.issue.number == 45 && github.event.issue.pull_request) || (github.event_name == 'pull_request_target' && github.event.number == 45))
+    if: github.repository == 'Azesp/factory-sandbox' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'issue_comment' && github.event.issue.number == 45 && github.event.issue.pull_request) || (github.event_name == 'pull_request_target' && github.event.number == 45 && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == 'Azesp/factory-sandbox'))
     runs-on: ubuntu-24.04
     steps:
       - name: Invalidate experimental status
@@ -61,8 +59,13 @@ jobs:
           collect = m["load"]("collect-review-evidence.py", "collect")
           before = collect("45")
           assert before["headSha"] == os.environ["EXPECTED_HEAD"]
+          import subprocess
+          def main_sha():
+              return subprocess.check_output(['gh','api','repos/Azesp/factory-sandbox/branches/main','--jq','.commit.sha'], text=True).strip()
+          assert before['baseSha'] == main_sha()
           assert m["protected_preflight"]("45", os.environ["GOVERNANCE_REVISION"]) is True
           assert collect("45") == before
+          assert before["baseSha"] == main_sha()
           PY
           [[ "$(gh api repos/Azesp/factory-sandbox/pulls/45 --jq .head.sha)" == "$head" ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=success -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Experimental evidence accepted; not merge authorization'
