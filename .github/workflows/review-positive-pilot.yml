@@ -19,11 +19,11 @@ permissions:
   actions: read
   statuses: write
 concurrency:
-  group: review-positive-pilot-43
+  group: review-positive-pilot-45
   cancel-in-progress: false
 jobs:
   invalidate:
-    if: github.repository == 'Azesp/factory-sandbox' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'pull_request_review' && github.event.pull_request.number == 43) || (github.event_name == 'issue_comment' && github.event.issue.number == 43 && github.event.issue.pull_request) || (github.event_name == 'pull_request_target' && github.event.number == 43))
+    if: github.repository == 'Azesp/factory-sandbox' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'pull_request_review' && github.event.pull_request.number == 45) || (github.event_name == 'issue_comment' && github.event.issue.number == 45 && github.event.issue.pull_request) || (github.event_name == 'pull_request_target' && github.event.number == 45))
     runs-on: ubuntu-24.04
     steps:
       - name: Invalidate experimental status
@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          head=$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)
+          head=$(gh api repos/Azesp/factory-sandbox/pulls/45 --jq .head.sha)
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Policy inactive or evidence requires reevaluation'
           echo "Experimental status invalidated; no authorization"
@@ -47,7 +47,7 @@ jobs:
             exit 0
           fi
           [[ "$GOVERNANCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          head=$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)
+          head=$(gh api repos/Azesp/factory-sandbox/pulls/45 --jq .head.sha)
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Evaluation in progress'
           dir=$(mktemp -d)
@@ -59,10 +59,10 @@ jobs:
           import os, runpy
           m = runpy.run_path("run-review-gate.py")
           collect = m["load"]("collect-review-evidence.py", "collect")
-          before = collect("43")
+          before = collect("45")
           assert before["headSha"] == os.environ["EXPECTED_HEAD"]
-          assert m["protected_preflight"]("43", os.environ["GOVERNANCE_REVISION"]) is True
-          assert collect("43") == before
+          assert m["protected_preflight"]("45", os.environ["GOVERNANCE_REVISION"]) is True
+          assert collect("45") == before
           PY
-          [[ "$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)" == "$head" ]]
+          [[ "$(gh api repos/Azesp/factory-sandbox/pulls/45 --jq .head.sha)" == "$head" ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=success -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Experimental evidence accepted; not merge authorization'
