@@ -1,0 +1,31 @@
+name: Review positive pilot
+on:
+  workflow_dispatch:
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, closed, ready_for_review, converted_to_draft]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  actions: read
+  statuses: write
+concurrency:
+  group: review-positive-pilot-43
+  cancel-in-progress: false
+jobs:
+  invalidate:
+    if: github.repository == 'Azesp/factory-sandbox' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'issue_comment' && github.event.issue.number == 43 && github.event.issue.pull_request) || (github.event_name == 'pull_request_target' && github.event.number == 43))
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Invalidate experimental status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+          gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Policy inactive or evidence requires reevaluation'
+          echo "Experimental status invalidated; no authorization"
