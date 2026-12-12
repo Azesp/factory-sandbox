@@ -35,3 +35,34 @@ jobs:
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Policy inactive or evidence requires reevaluation'
           echo "Experimental status invalidated; no authorization"
+      - name: Evaluate protected policy and publish experimental result
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOVERNANCE_REVISION: 'inactive'
+        run: |
+          set -euo pipefail
+          if [[ "$GOVERNANCE_REVISION" == inactive ]]; then
+            echo "Positive publication disabled pending independent policy acceptance"
+            exit 0
+          fi
+          [[ "$GOVERNANCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          head=$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+          gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Evaluation in progress'
+          dir=$(mktemp -d)
+          cd "$dir"
+          for file in run-review-gate.py collect-review-evidence.py review-protected-inputs.py review-workflow-provenance.py review-contributor-policy.py evaluate-review-gate.py validate-review-evidence.py; do
+            curl --fail --silent --show-error "https://raw.githubusercontent.com/Azesp/azesp-governance/$GOVERNANCE_REVISION/scripts/$file" -o "$file"
+          done
+          EXPECTED_HEAD="$head" python3 - <<'PY'
+          import os, runpy
+          m = runpy.run_path("run-review-gate.py")
+          collect = m["load"]("collect-review-evidence.py", "collect")
+          before = collect("43")
+          assert before["headSha"] == os.environ["EXPECTED_HEAD"]
+          assert m["protected_preflight"]("43", os.environ["GOVERNANCE_REVISION"]) is True
+          assert collect("43") == before
+          PY
+          [[ "$(gh api repos/Azesp/factory-sandbox/pulls/43 --jq .head.sha)" == "$head" ]]
+          gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=success -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Experimental evidence accepted; not merge authorization'
