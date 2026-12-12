@@ -2,22 +2,42 @@ name: Review pilot status
 on:
   workflow_dispatch:
 permissions:
+  contents: read
   pull-requests: read
+  issues: read
+  checks: read
   statuses: write
 jobs:
   pilot:
     if: github.ref == 'refs/heads/main' && github.repository == 'Azesp/factory-sandbox'
     runs-on: ubuntu-24.04
     steps:
-      - name: Publish non-authorizing experimental failure
+      - name: Collect live evidence and verify fail-closed publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          revision=5d33265c82776a8ce6424939e459a09b82f02edc
           head=$(gh api repos/Azesp/factory-sandbox/pulls/40 --jq '.head.sha')
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(gh api repos/Azesp/factory-sandbox/pulls/40 --jq '.state')" == open ]]
-          gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" \
-            -f state=failure -f context='Independent Review Pilot (non-authorizing)' \
-            -f description='Negative pilot fixture; never merge authorization' \
-            --jq '{context,state,sha: .id}'
+          publish_failure() {
+            gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" \
+              -f state=failure -f context='Independent Review Pilot (non-authorizing)' \
+              -f description='Negative pilot fixture; never merge authorization' \
+              --jq '{context,state,id}'
+          }
+          publish_failure
+          for script in collect-review-evidence.py run-review-gate.py review-contributor-policy.py review-ci-policy.py validate-review-evidence.py evaluate-review-gate.py; do
+            curl --fail --silent --show-error "https://raw.githubusercontent.com/Azesp/azesp-governance/$revision/scripts/$script" -o "$script"
+          done
+          python3 collect-review-evidence.py 40 > evidence.json
+          python3 -c 'import json,sys; d=json.load(open("evidence.json")); assert d["headSha"] == sys.argv[1] and d["draft"] is True and d["complete"] is False' "$head"
+          printf '%s\n' '{"repository":"Azesp/factory-sandbox","requiredChecks":[]}' > policy.json
+          printf '%s\n' '{}' > attestation.json
+          if python3 run-review-gate.py 40 policy.json attestation.json; then
+            echo 'Unexpected acceptance of incomplete trusted inputs' >&2
+            exit 1
+          fi
+          [[ "$(gh api repos/Azesp/factory-sandbox/pulls/40 --jq '.head.sha')" == "$head" ]]
+          echo 'Live incomplete-input rejection verified; experimental status remains failure.'
