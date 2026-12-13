@@ -31,3 +31,5 @@ After restoring and building Azesp.FactorySandbox.sln in Release, run `python3 -
 Under [owner scope](https://github.com/Azesp/azesp-governance/issues/90#issuecomment-7653991676), leave AZESP_POSTGRESQL_INTEGRATION and AZESP_SQLSERVER_INTEGRATION unset pending provider suitability. Unfiltered tests fail visibly until cleared. After recorded decisions, wire only the approved provider's opt-in value "approved" into authorized integration jobs and recheck the real schema and rollback tests. Do not set opt-ins on untrusted forks. Preserve all license checks, coordinate main with #174 and never merge #45.
 
 #49 retains both providers pending independent licensing, patch and runner review. See docs/SOLUTION-DEPENDENCIES.md. Offline evidence checks grant no execution rights.
+
+#49 / #50 review follow-up adds real restored-file mutation tests and exact-version notice checks. See docs/SOLUTION-DEPENDENCIES.md. Await independent clearance before live integration.

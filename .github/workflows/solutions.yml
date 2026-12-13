@@ -115,6 +115,7 @@ jobs:
           dotnet restore Azesp.FactorySandbox.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905
           dotnet build Azesp.FactorySandbox.sln -c Release --no-restore
           python3 -I tests/check-provider-suitability.py
+          python3 -I -B tests/test-provider-evidence.py
           python3 -I tests/check-native-mtp.py
   # The existing quality pipeline builds the canonical .sln. Use its same
   # pinned test workflow for .slnx. Unfiltered runs retain all live provider gates.

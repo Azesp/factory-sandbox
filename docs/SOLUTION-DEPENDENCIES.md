@@ -77,3 +77,23 @@ disposable isolated x64 Linux host, no fork code or shared Docker socket,
 minimal read token, no deployment secrets, isolated networking, ephemeral
 credentials and teardown. An environment variable cannot establish trust.
 Do not set integration flags or start containers pending those controls.
+
+### #50 review follow-up
+
+After restore run `python3 -I -B tests/test-provider-evidence.py`. A clean
+copy must pass. Mutations cover the restored graph, archive bytes, license
+expression inside the nuspec, both notices and both image references. Only
+temporary copies are changed. The two repacked cases substitute the fixture
+digest in memory so a rejection requires checking the archive contents.
+
+The [upstream v9.0.4 notice](https://github.com/npgsql/npgsql/blob/v9.0.4/LICENSE)
+matched the checked-in bytes. A fresh [NuGet SNI archive](https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlclient.sni.runtime/6.0.2/microsoft.data.sqlclient.sni.runtime.6.0.2.nupkg)
+and its LICENSE.txt matched both recorded hashes. These are author checks.
+Independent licensing verification remains outstanding.
+
+The MCR schema 1 response for CU20 reported Linux amd64. Its nonempty
+layers matched the ordered layer digests of the schema 2 manifest above
+after reversing schema 1 order. This corroborates platform only. Docker Hub
+tag and MCR config requests returned HTTP 403. No current PostgreSQL tag
+binding, vendor signature, current CVE clearance or SQL edition acceptance
+is claimed. Do not execute the images.

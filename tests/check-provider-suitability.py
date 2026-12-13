@@ -38,7 +38,7 @@ def check(provider, image):
     source = (ROOT / project / "DatabaseTests.cs").read_text()
     require(source.count('.WithImage('), 1, provider)
     require(f'.WithImage("{image}")' in source, True, image)
-    assets = json.loads((project / "obj/project.assets.json").read_text())
+    assets = json.loads((ROOT / project / "obj/project.assets.json").read_text())
     names = {key.split("/")[0].lower() for key in EVIDENCE}
     actual = {key for key in assets["targets"]["net10.0"] if key.split("/")[0].lower() in names}
     require(actual, {key for key, row in EVIDENCE.items() if row[0] == provider}, provider)
