@@ -28,3 +28,52 @@ Downloaded exact NuGet.org artifacts and inspected registration, MIT nuspec lice
 Both permit internal commercial testing. Retain notices, copyright, license text and applicable Apache change notices for any distribution. No distribution authorized. The full graph remains subject to the existing audit and SBOM gates.
 
 At 5ef040414866ce969934b72d38998a174cd4e0cc, [license artifact 16660552320](https://github.com/Azesp/factory-sandbox/actions/runs/49076709109/artifacts/16660552320) failed the existing unknown and unlisted deny rules. Remove xunit.abstractions 2.0.3 through native MTP migration. Microsoft.Data.SqlClient.SNI.runtime 6.0.2 embeds Microsoft file terms (LICENSE.txt SHA-256 9335e8bad875dd7be4eebd55d2335eb6433d1cea61aadb3817af7807bef8932a). Development and test use is covered by section 1, redistribution has separate conditions. Npgsql 9.0.4 declares [PostgreSQL](https://licenses.nuget.org/PostgreSQL), absent from the policy. Obtain exact-scope terms and provider decisions before database execution. Never suppress either finding.
+
+## #49 provider review proposal (pending)
+
+Owner [retention decision](https://github.com/Azesp/factory-sandbox/pull/50#issuecomment-7671007612)
+keeps both projects. Only the two records in tests/provider-review.json are
+candidates for internal development and test CI here. No approval, general
+SPDX exception, publication, redistribution, production or container execution
+follows from matching evidence. Existing SBOM enforcement remains binding.
+
+After solution restore, run `python3 -I tests/check-provider-suitability.py`.
+Compare the printed archive and notice SHA-256 values with the constants
+and independently downloaded NuGet.org packages. The check also covers
+the parent SqlClient archive and rejects 23 altered evidence/scope cases.
+
+* [Npgsql 9.0.4](https://www.nuget.org/packages/Npgsql/9.0.4) declares PostgreSQL.
+  Retain the [complete notice](licenses/Npgsql-9.0.4.txt) from the
+  [package source revision](https://github.com/npgsql/npgsql/blob/3b6c74c505c4dbc68a39b05e7440153b3bf511f4/LICENSE)
+  in every copy, including both disclaimer paragraphs. The permission covers
+  use and modification without fee. No maintenance commitment follows.
+* [SqlClient 6.1.3](https://www.nuget.org/packages/Microsoft.Data.SqlClient/6.1.3)
+  declares MIT. Its [SNI runtime 6.0.2](https://www.nuget.org/packages/Microsoft.Data.SqlClient.SNI.runtime/6.0.2)
+  has separate Microsoft terms in LICENSE.txt, not MIT. Section 1 allows
+  development and testing. Check third-party notices (§2), data and use
+  limits. Distribution under §3 entails object code, application integration,
+  downstream terms, indemnity and trademark restrictions. Exclude all transfers
+  from this proposal, including public caches and bundled artifacts. Windows
+  native assets remain in the restore graph even on Linux.
+* Reassess patch suitability before adoption. NuGet lists 9.0.5 and 6.1.8
+  beyond these versions. Verify Npgsql maintenance and the supported patch
+  on the [6.1 LTS line](https://learn.microsoft.com/sql/connect/ado-net/sqlclient-driver-support-lifecycle).
+  Require fresh all-transitive audit and advisory review. Package identity
+  alone says nothing about outstanding vulnerabilities.
+
+### Separate image and runner gate
+
+| Requested tag | Observed reference only | Unresolved |
+| --- | --- | --- |
+| postgres:17.6 | [Historical Linux amd64](https://github.com/docker-library/repo-info/blob/ca0fb499b20ed1e8ace32588f201ddee1fb70f7d/repos/postgres/remote/17.6.md) sha256:8259ff12af407097391726fc01ee4b6aefad91777849d51e491d95c46f8ccc63 | Community PostgreSQL 17, newer 17.12 listed. Recheck [minor support](https://www.postgresql.org/support/versioning/), current manifest, OS packages and notices separately. |
+| mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04 | [MCR manifest](https://mcr.microsoft.com/v2/mssql/server/manifests/2022-CU20-ubuntu-22.04) sha256:7c29dfbac885ad7519e219c7fe4aee0e67283e21a10e9c252d13b0fbde1866f8 | CU27 listed. Verify [2022 servicing](https://learn.microsoft.com/lifecycle/products/sql-server-2022), Ubuntu support and current security updates. Require explicit Developer edition for nonproduction and authorized EULA acceptance. The tag does not prove edition. |
+
+Neither tag is immutable. Kiro and the licensing reviewer must independently
+verify the package evidence and record a scoped decision with Governance #174
+coordination. Separately require current vendor provenance, pinned platform
+digests, image SBOM, CVE disposition, edition and base-layer terms before
+execution. Require a protected trusted workflow at a reviewed revision,
+disposable isolated x64 Linux host, no fork code or shared Docker socket,
+minimal read token, no deployment secrets, isolated networking, ephemeral
+credentials and teardown. An environment variable cannot establish trust.
+Do not set integration flags or start containers pending those controls.

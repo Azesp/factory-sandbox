@@ -21,3 +21,5 @@ Codex interactive, issue #49. Regression coverage updated. Recheck CI and obtain
 ## #49 Native test runner
 
 Migrated both legacy provider projects to native MTP under PR #50. Local Release build on .NET 10.0.405 passed with zero warnings. Unfiltered native SLN execution reported 7 tests, 5 passed, 2 refused before database access, 0 skipped. No live provider or license acceptance. See HANDOVER.md and docs/SOLUTION-DEPENDENCIES.md.
+
+#49 retains both providers pending independent licensing, patch and runner review. See docs/SOLUTION-DEPENDENCIES.md. Offline evidence checks grant no execution rights.
