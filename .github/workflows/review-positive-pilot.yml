@@ -37,7 +37,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-          GOVERNANCE_REVISION: 'inactive'
+          GOVERNANCE_REVISION: ${{ vars.REVIEW_GOVERNANCE_REVISION || 'inactive' }}
         run: |
           set -euo pipefail
           if [[ "$GOVERNANCE_REVISION" == inactive ]]; then
@@ -45,6 +45,9 @@ jobs:
             exit 0
           fi
           [[ "$GOVERNANCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          # Accept only a revision reachable from governance main.
+          comparison=$(gh api "repos/Azesp/azesp-governance/compare/$GOVERNANCE_REVISION...main" --jq .status)
+          [[ "$comparison" == ahead || "$comparison" == identical ]]
           head=$(gh api repos/Azesp/factory-sandbox/pulls/45 --jq .head.sha)
           [[ "$head" =~ ^[0-9a-f]{40}$ ]]
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Evaluation in progress'
