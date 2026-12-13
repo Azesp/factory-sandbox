@@ -21,3 +21,11 @@ The database projects remain blocked by the license and native MTP checks. Keep 
 ## SOL-05/06/07 review corrections
 
 Codex interactive, issue #49. Reject unsupported SLNX attributes, nested projects, folder nesting and configuration overrides. Retain explicit Debug and Release Any CPU mappings in SLN and SDK defaults in SLNX. Validate tar inventory, Git object IDs, entry types and executable flags before executing any repository code. Reject unexpected or missing paths and compare the materialized tree. Canonical sources live in Azesp/azesp-governance under scripts/library-solutions. Run python3 scripts/check-solution-copies.py /path/to/sibling-checkouts from governance to detect drift.
+
+## #49 Native MTP follow-up
+
+Codex interactive, PR #50 under Governance #90 comment 7667691630. Both database projects use the non-packable xunit.v3 4.0.4 and TRX 2.5.3 pair from Sandbox.Tests. The two project-specific callers now use the same existing sandbox test workflow revision as sandbox-quality because the older revision passed a positional project path without native MTP reporting. No production reference changed.
+
+After restoring and building Azesp.FactorySandbox.sln in Release, run `python3 -I tests/check-native-mtp.py`. The probe clears live integration opt-ins. It requires discovery, a successful offline connection-string round trip and the specific pre-container refusal with exit 2 and failed TRX. It never substitutes for unfiltered platform or solution tests.
+
+Under [owner scope](https://github.com/Azesp/azesp-governance/issues/90#issuecomment-7653991676), leave AZESP_POSTGRESQL_INTEGRATION and AZESP_SQLSERVER_INTEGRATION unset pending provider suitability. Unfiltered tests fail visibly until cleared. After recorded decisions, wire only the approved provider's opt-in value "approved" into authorized integration jobs and recheck the real schema and rollback tests. Do not set opt-ins on untrusted forks. Preserve all license checks, coordinate main with #174 and never merge #45.

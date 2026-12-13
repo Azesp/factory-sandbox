@@ -17,3 +17,7 @@ Codex review follow-up for SOL-01 and SOL-02 on #49. Recheck current CI and requ
 ## SOL-05/06/07 review corrections
 
 Codex interactive, issue #49. Regression coverage updated. Recheck CI and obtain fresh independent review on the new head.
+
+## #49 Native test runner
+
+Migrated both legacy provider projects to native MTP under PR #50. Local Release build on .NET 10.0.405 passed with zero warnings. Unfiltered native SLN execution reported 7 tests, 5 passed, 2 refused before database access, 0 skipped. No live provider or license acceptance. See HANDOVER.md and docs/SOLUTION-DEPENDENCIES.md.

@@ -15,3 +15,16 @@ Downloaded exact NuGet.org artifacts and inspected registration, MIT nuspec lice
 | [BouncyCastle.Cryptography 2.7.0](https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0) | 2026-07-30 | f091ffccab4d03993e660bace277659a79dee0972f54d7f1f4bd46d680966241 |
 | [Microsoft.Extensions.Logging.Abstractions 10.0.16](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.16) | 2026-12-08 | 9723ec98158c42bdaded0c849fd3549e8aad48333ec001c46b0d133f8b06f4e4 |
 | [Microsoft.Extensions.DependencyInjection.Abstractions 10.0.16](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.16) | 2026-12-08 | 21dad509c3aadc685fbc2582c0025cd47b8e8aac3e22298c427b6a88e8713b9a |
+
+## Native MTP candidate preflight (#49)
+
+2026-12-13, Codex. Reuse the current Sandbox.Tests runner pair, limited to non-packable sandbox tests. [xunit.v3 4.0.4](https://www.nuget.org/packages/xunit.v3/4.0.4) was published 2026-12-04 and references xunit.v3.mtp-v2 4.0.4 for net8.0 and later. [TRX 2.5.3](https://www.nuget.org/packages/Microsoft.Testing.Extensions.TrxReport/2.5.3) was published 2026-11-11 with net8.0 and net9.0 assets and MTP >=2.5.3 and <3. Both versions are stable, with no deprecation or vulnerability entry observed in NuGet registration. The [same MTP pairing in DevOps](https://github.com/Azesp/devops/actions/runs/49077546194) passed on .NET 10. Retain it over the incompatible xUnit 2 adapter and avoid introducing a different runner line. Recheck advisories and support before any adoption outside the fixture.
+
+| Package | Source commit | NuGet SHA-256 | Terms |
+|---|---|---|---|
+| xunit.v3 4.0.4 | [xunit](https://github.com/xunit/xunit/commit/bc682a75656bb3858e8726ac8e219c256943d5ea) | 19e551a190017d82e0d5868b812d2740c4720a0fa2e10c43eb76c242bc36055b | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) |
+| Microsoft.Testing.Extensions.TrxReport 2.5.3 | [testfx](https://github.com/microsoft/testfx/commit/0b1d8b5f7b2186835e2cf26292f3478f7cca087e) | 63f9b193edf91c51423805ea8447140f4a52e6f20c58f7359dccbc570b643562 | [MIT](https://licenses.nuget.org/MIT) |
+
+Both permit internal commercial testing. Retain notices, copyright, license text and applicable Apache change notices for any distribution. No distribution authorized. The full graph remains subject to the existing audit and SBOM gates.
+
+At 5ef040414866ce969934b72d38998a174cd4e0cc, [license artifact 16660552320](https://github.com/Azesp/factory-sandbox/actions/runs/49076709109/artifacts/16660552320) failed the existing unknown and unlisted deny rules. Remove xunit.abstractions 2.0.3 through native MTP migration. Microsoft.Data.SqlClient.SNI.runtime 6.0.2 embeds Microsoft file terms (LICENSE.txt SHA-256 9335e8bad875dd7be4eebd55d2335eb6433d1cea61aadb3817af7807bef8932a). Development and test use is covered by section 1, redistribution has separate conditions. Npgsql 9.0.4 declares [PostgreSQL](https://licenses.nuget.org/PostgreSQL), absent from the policy. Obtain exact-scope terms and provider decisions before database execution. Never suppress either finding.
