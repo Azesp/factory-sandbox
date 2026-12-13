@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="generated-library/src/Azesp.FactoryValidation/Azesp.FactoryValidation.csproj" />
+  <Project Path="generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj" />
+  <Project Path="tests/Azesp.PostgreSql.Tests/Azesp.PostgreSql.Tests.csproj" />
+  <Project Path="tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj" />
+  <Project Path="tests/Azesp.SqlServer.Tests/Azesp.SqlServer.Tests.csproj" />
+</Solution>

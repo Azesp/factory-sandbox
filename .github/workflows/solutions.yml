@@ -1,0 +1,41 @@
+name: Solution compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch public revision and verify isolated SDK
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          curl --fail --silent --show-error --retry 2 --proto '=https' "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$REVISION" |
+            tar -xz --strip-components=1
+          sdk=$(mktemp -d "$RUNNER_TEMP/sdk.XXXXXXXX")
+          cd "$sdk"
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz -o sdk.tar.gz
+          echo "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5  sdk.tar.gz" | sha512sum -c -
+          tar -xzf sdk.tar.gz
+          echo "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310  LICENSE.txt" | sha256sum -c -
+          echo "a23b002c46aefb09cc66525318ccb6db0023f1cee96c35918a13bdb0242b6896  ThirdPartyNotices.txt" | sha256sum -c -
+          echo "DOTNET_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$sdk" >> "$GITHUB_PATH"
+      - name: Verify membership, configuration and execution
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = 10.0.405
+          python3 validate-solutions.py Azesp.FactorySandbox.sln
+          for file in Azesp.FactorySandbox.sln Azesp.FactorySandbox.slnx; do
+            dotnet restore "$file" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905
+            for config in Debug Release; do
+              dotnet build "$file" -c "$config" --no-restore --no-incremental
+              dotnet test --solution "$file" -c "$config" --no-build --no-restore
+            done
+          done
