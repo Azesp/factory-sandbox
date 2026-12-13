@@ -13,3 +13,7 @@ Unified engineering and knowledge reporting merged in #34 at 4aaca7743e2fdf59beb
 Codex interactive, owner-directed via Azesp/azesp-governance#184 and #90 comment 7666668245. Validate both formats alongside the existing platform-specific integrations. Keep #45 untouched and never merge it. Coordinate any future main advance with the #174 writer first. Verify exact-head CI, both formats and configuration parity before independent acceptance. IDE verification remains pending. No publication or production pin change.
 
 Codex review follow-up for SOL-01 and SOL-02 on #49. Recheck current CI and request independent review of the corrected head. See HANDOVER.md.
+
+## SOL-05/06/07 review corrections
+
+Codex interactive, issue #49. Regression coverage updated. Recheck CI and obtain fresh independent review on the new head.

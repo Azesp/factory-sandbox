@@ -27,22 +27,84 @@ jobs:
           echo "Testing $REVISION"
           gh api "repos/$SOURCE/git/trees/$REVISION?recursive=1" > "$RUNNER_TEMP/tree.json"
           unset GH_TOKEN
-          curl -fsS --retry 2 --max-time 90 --proto '=https' "https://codeload.github.com/$SOURCE/tar.gz/$REVISION" |
-            tar -xz --strip-components=1
-          python3 -I - "$RUNNER_TEMP/tree.json" <<'PYTHON'
-          import hashlib, json, sys
+          curl -fsS --retry 2 --max-time 90 --proto '=https' "https://codeload.github.com/$SOURCE/tar.gz/$REVISION" -o "$RUNNER_TEMP/source.tar.gz"
+          python3 -I - "$RUNNER_TEMP/tree.json" "$RUNNER_TEMP/source.tar.gz" <<'PYTHON'
+          import hashlib
+          import json
+          import sys
+          import tarfile
           from pathlib import Path
+
+
+          def require_equal(actual, expected):
+              if actual != expected:
+                  raise ValueError("Archive inventory, type, executable mode or Git object mismatch")
+
+
+          def negative_tests():
+              expected = {"src": "040000", "src/app": "100644"}
+              for invalid in (dict(expected, extra="100644"), {"src": "040000"},
+                              {**expected, "src/app": "100755"}, {**expected, "src/app": "120000"}):
+                  try:
+                      require_equal(invalid, expected)
+                  except ValueError:
+                      continue
+                  raise AssertionError("Archive drift accepted")
+              print("Extra, missing, executable and linked entries rejected")
+
+
+          negative_tests()
           tree = json.loads(Path(sys.argv[1]).read_text())
-          if tree["truncated"] is not False:
-              raise SystemExit("Incomplete tree")
+          if tree["truncated"] is not False or not tree["tree"]:
+              raise ValueError("Incomplete Git tree")
+          expected = {}
           for item in tree["tree"]:
-              if item["type"] == "tree":
-                  continue
-              if item["mode"] not in ("100644", "100755"):
-                  raise SystemExit("Unsupported link or submodule")
-              data = Path(item["path"]).read_bytes()
-              if hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != item["sha"]:
-                  raise SystemExit("Archive differs from Git tree")
+              mode = item["mode"]
+              if (item["type"], mode) not in {("tree", "040000"), ("blob", "100644"), ("blob", "100755")}:
+                  raise ValueError("Unsupported Git object")
+              path = item["path"]
+              if path in expected or any(p in ("", ".", "..") for p in path.split("/")):
+                  raise ValueError("Unsafe or duplicate path")
+              expected[path] = mode
+
+          # Inspect every member before writing anything. Never extract links, devices or raw tar paths.
+          with tarfile.open(sys.argv[2], "r:gz") as archive:
+              members = archive.getmembers()
+              top = members[0]
+              if not top.isdir() or "/" in top.name or top.name in ("", ".", ".."):
+                  raise ValueError("Invalid archive root")
+              files = {}
+              observed = {}
+              for member in members[1:]:
+                  prefix, separator, path = member.name.partition("/")
+                  if prefix != top.name or not separator or path in observed:
+                      raise ValueError("Duplicate or misplaced entry")
+                  if member.isdir():
+                      observed[path] = "040000"
+                  elif member.isreg():
+                      observed[path] = "100755" if member.mode & 0o111 else "100644"
+                      files[path] = member
+                  else:
+                      raise ValueError("Unsupported archive entry")
+              require_equal(observed, expected)
+              for item in sorted(tree["tree"], key=lambda entry: entry["path"]):
+                  path = item["path"]
+                  if path in files:
+                      data = archive.extractfile(files[path]).read()
+                      require_equal(hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), item["sha"])
+                      with Path(path).open("xb") as output:
+                          output.write(data)
+                      Path(path).chmod(int(expected[path], 8) & 0o777)
+                  else:
+                      Path(path).mkdir()
+          actual = {}
+          for path in Path(".").rglob("*"):
+              if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                  raise ValueError("Unsupported workspace entry")
+              actual[path.as_posix()] = "040000" if path.is_dir() else (
+                  "100755" if path.stat().st_mode & 0o111 else "100644")
+          require_equal(actual, expected)
+          print("Verified exact extracted inventory and executable modes")
           PYTHON
       - name: Check both formats and reject omissions
         run: python3 -I validate-solutions.py Azesp.FactorySandbox.sln --test-omission
