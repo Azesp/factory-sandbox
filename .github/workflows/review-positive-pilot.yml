@@ -34,7 +34,6 @@ jobs:
           gh api --method POST "repos/Azesp/factory-sandbox/statuses/$head" -f state=failure -f context='Independent Review Positive Pilot (non-authorizing)' -f description='Policy inactive or evidence requires reevaluation'
           echo "Experimental status invalidated; no authorization"
       - name: Evaluate protected policy and publish experimental result
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           GOVERNANCE_REVISION: ${{ vars.REVIEW_GOVERNANCE_REVISION || 'inactive' }}
