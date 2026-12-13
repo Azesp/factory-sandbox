@@ -1,5 +1,7 @@
 """Check the Azesp Debug/Release Any CPU solution profile before restore."""
+import os
 import re
+import tempfile
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,10 +24,23 @@ def validate(solution):
     for path in paths:
         if not (root / path).is_file() or not (root / path).resolve().is_relative_to(root.resolve()):
             raise ValueError("Missing or external project " + path)
-    for folder in ("src", "tests"):
-        for project in (root / folder).rglob("*.*proj"):
-            if project.suffix in {".csproj", ".fsproj", ".vbproj"} and project.relative_to(root).as_posix() not in paths:
-                raise ValueError("Omitted project " + str(project))
+    # Ignore only build outputs and VCS metadata. Generated source trees count.
+    excluded = set()
+    if os.environ.get("GITHUB_REPOSITORY") == "Azesp/devops":
+        # Deliberate compiler and test failures have separate negative gates.
+        excluded = {"build-failure/Failure.csproj", "test-report-failure/Failure.csproj"}
+    inventory = set()
+    for file in root.rglob("*"):
+        relative = file.relative_to(root)
+        if set(relative.parts) & {".git", "bin", "obj"}:
+            continue
+        if file.is_symlink():
+            raise ValueError("Unsupported linked path " + str(relative))
+        if file.is_file() and file.suffix.lower() in {".csproj", ".fsproj", ".vbproj"}:
+            inventory.add(relative.as_posix())
+    applicable = inventory - excluded
+    if applicable != set(paths):
+        raise ValueError("Project inventory mismatch: " + str(sorted(applicable ^ set(paths))))
 
     def section(name):
         match, = re.findall(r"GlobalSection\(" + name + r"\) = \w+\s+(.*?)EndGlobalSection", classic, re.S)
@@ -39,5 +54,24 @@ def validate(solution):
         raise ValueError("Missing or remapped project build configuration")
 
 
+def test_omission(solution):
+    # A project absent from BOTH formats must still be discovered.
+    with tempfile.TemporaryDirectory(dir=solution.parent) as directory:
+        project = Path(directory) / "generated-library/src/Omitted/Omitted.csproj"
+        project.parent.mkdir(parents=True)
+        project.write_text('<Project Sdk="Microsoft.NET.Sdk" />')
+        try:
+            validate(solution)
+        except ValueError as error:
+            if "Project inventory mismatch" not in str(error) or "Omitted.csproj" not in str(error):
+                raise
+        else:
+            raise AssertionError("Omitted nested project was accepted")
+    print("Nested omission rejected")
+
+
 if __name__ == "__main__":
-    validate(Path(sys.argv[1]))
+    target = Path(sys.argv[1])
+    validate(target)
+    if sys.argv[2:] == ["--test-omission"]:
+        test_omission(target)
