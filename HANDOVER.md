@@ -33,3 +33,5 @@ Under [owner scope](https://github.com/Azesp/azesp-governance/issues/90#issuecom
 #49 retains both providers pending independent licensing, patch and runner review. See docs/SOLUTION-DEPENDENCIES.md. Offline evidence checks grant no execution rights.
 
 #49 / #50 review follow-up adds real restored-file mutation tests and exact-version notice checks. See docs/SOLUTION-DEPENDENCIES.md. Await independent clearance before live integration.
+
+#49 rerun tests/check-provider-suitability.py and tests/test-provider-evidence.py after reviewed restore. Eleven local tests passed on cached packages. Require audited CI restore and independent terms, image and runner evidence before execution.

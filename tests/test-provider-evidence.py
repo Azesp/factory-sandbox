@@ -71,6 +71,38 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed: PostgreSql"):
             self.check("PostgreSql")
 
+    def test_alternate_target(self):
+        path = self.assets["PostgreSql"]
+        assets = json.loads(path.read_text())
+        assets["targets"]["net10.0/linux-x64"] = {"Npgsql/9.0.5": {"type": "package"}}
+        path.write_text(json.dumps(assets))
+        with self.assertRaisesRegex(ValueError, "target set"):
+            self.check("PostgreSql")
+
+    def test_inconsistent_libraries(self):
+        path = self.assets["PostgreSql"]
+        assets = json.loads(path.read_text())
+        assets["libraries"]["Npgsql/9.0.5"] = assets["libraries"].pop("Npgsql/9.0.4")
+        path.write_text(json.dumps(assets))
+        with self.assertRaisesRegex(ValueError, "provider libraries"):
+            self.check("PostgreSql")
+
+    def test_non_package_provider(self):
+        path = self.assets["SqlServer"]
+        assets = json.loads(path.read_text())
+        assets["targets"]["net10.0"]["Microsoft.Data.SqlClient/6.1.3"]["type"] = "project"
+        path.write_text(json.dumps(assets))
+        with self.assertRaisesRegex(ValueError, "target type"):
+            self.check("SqlServer")
+
+    def test_duplicate_scope_and_assets(self):
+        path = self.assets["PostgreSql"]
+        for raw in ('{"execution":"allowed","execution":"denied"}',
+                    '{"targets":{"net10.0":{},"net10.0":{}}}'):
+            path.write_text(raw)
+            with self.assertRaisesRegex(ValueError, "Duplicate evidence key"):
+                checker.read_evidence(path)
+
     def test_archive_drift(self):
         with self.archives["Npgsql/9.0.4"].open("ab") as archive:
             archive.write(b"drift")

@@ -33,16 +33,33 @@ def verify(identity, record):
     require(record, EVIDENCE[identity], identity)
 
 
+def read_evidence(path):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate evidence key")
+            result[key] = value
+        return result
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
 def check(provider, image):
     project = Path("tests") / f"Azesp.{provider}.Tests"
     source = (ROOT / project / "DatabaseTests.cs").read_text()
     require(source.count('.WithImage('), 1, provider)
     require(f'.WithImage("{image}")' in source, True, image)
-    assets = json.loads((ROOT / project / "obj/project.assets.json").read_text())
+    assets = read_evidence(ROOT / project / "obj/project.assets.json")
+    require(set(assets["targets"]), {"net10.0"}, "target set")
     names = {key.split("/")[0].lower() for key in EVIDENCE}
     actual = {key for key in assets["targets"]["net10.0"] if key.split("/")[0].lower() in names}
     require(actual, {key for key, row in EVIDENCE.items() if row[0] == provider}, provider)
+    libraries = {key for key in assets["libraries"] if key.split("/")[0].lower() in names}
+    require(libraries, actual, "provider libraries")
     for key in sorted(actual):
+        require(assets["libraries"][key]["type"], "package", "library type")
+        require(assets["targets"]["net10.0"][key]["type"], "package", "target type")
         name, version = key.split("/")
         relative = Path(key.lower()) / f"{name.lower()}.{version}.nupkg"
         archive = next(Path(p) / relative for p in assets["packageFolders"] if (Path(p) / relative).is_file())
@@ -96,7 +113,7 @@ def negative_tests():
 
 
 if __name__ == "__main__":
-    validate_scope(json.loads((ROOT / "tests/provider-review.json").read_text()))
+    validate_scope(read_evidence(ROOT / "tests/provider-review.json"))
     negative_tests()
     for provider, image in IMAGES.items():
         check(provider, image)

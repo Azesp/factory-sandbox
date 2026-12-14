@@ -25,3 +25,5 @@ Migrated both legacy provider projects to native MTP under PR #50. Local Release
 #49 retains both providers pending independent licensing, patch and runner review. See docs/SOLUTION-DEPENDENCIES.md. Offline evidence checks grant no execution rights.
 
 #49 / #50 review follow-up adds real restored-file mutation tests and exact-version notice checks. See docs/SOLUTION-DEPENDENCIES.md. Await independent clearance before live integration.
+
+#49 offline provider scope now rejects ambiguous JSON, alternate targets and inconsistent library records. Execution remains denied.

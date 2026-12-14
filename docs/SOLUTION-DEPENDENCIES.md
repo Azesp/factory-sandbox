@@ -97,3 +97,16 @@ after reversing schema 1 order. This corroborates platform only. Docker Hub
 tag and MCR config requests returned HTTP 403. No current PostgreSQL tag
 binding, vendor signature, current CVE clearance or SQL edition acceptance
 is claimed. Do not execute the images.
+
+### Restored graph consistency (#49)
+This fixture accepts a single net10.0 target. It rejects duplicate JSON
+keys, additional target graphs, inconsistent provider entries in libraries
+and targets, and non-package substitutions. A new RID or target framework
+requires its own evidence before expanding this scope.
+
+On 2026-12-14 the GitHub reviewed advisory API (ecosystem=nuget, affects
+set to each exact package@version) returned no entries for Npgsql@9.0.4,
+Microsoft.Data.SqlClient@6.1.3 and Microsoft.Data.SqlClient.SNI.runtime@6.0.2.
+The Npgsql@8.0.2 control returned GHSA-x9vc-6hfv-hg8c. This point-in-time
+lookup cannot clear transitive packages, patch support, image CVEs, license
+terms, execution or redistribution. Recheck current evidence before adoption.
