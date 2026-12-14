@@ -1,0 +1,127 @@
+name: Solution compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify complete public revision
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name }}
+          PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then SOURCE="$GITHUB_REPOSITORY"; fi
+          if [[ "$PRIVATE" != false || "$SOURCE" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::Only same-repository public revisions are supported"
+            exit 1
+          fi
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          echo "Testing $REVISION"
+          gh api "repos/$SOURCE/git/trees/$REVISION?recursive=1" > "$RUNNER_TEMP/tree.json"
+          unset GH_TOKEN
+          curl -fsS --retry 2 --max-time 90 --proto '=https' "https://codeload.github.com/$SOURCE/tar.gz/$REVISION" -o "$RUNNER_TEMP/source.tar.gz"
+          python3 -I - "$RUNNER_TEMP/tree.json" "$RUNNER_TEMP/source.tar.gz" <<'PYTHON'
+          import hashlib
+          import json
+          import sys
+          import tarfile
+          from pathlib import Path
+
+
+          def require_equal(actual, expected):
+              if actual != expected:
+                  raise ValueError("Archive inventory, type, executable mode or Git object mismatch")
+
+
+          def negative_tests():
+              expected = {"src": "040000", "src/app": "100644"}
+              for invalid in (dict(expected, extra="100644"), {"src": "040000"},
+                              {**expected, "src/app": "100755"}, {**expected, "src/app": "120000"}):
+                  try:
+                      require_equal(invalid, expected)
+                  except ValueError:
+                      continue
+                  raise AssertionError("Archive drift accepted")
+              print("Extra, missing, executable and linked entries rejected")
+
+
+          negative_tests()
+          tree = json.loads(Path(sys.argv[1]).read_text())
+          if tree["truncated"] is not False or not tree["tree"]:
+              raise ValueError("Incomplete Git tree")
+          expected = {}
+          for item in tree["tree"]:
+              mode = item["mode"]
+              if (item["type"], mode) not in {("tree", "040000"), ("blob", "100644"), ("blob", "100755")}:
+                  raise ValueError("Unsupported Git object")
+              path = item["path"]
+              if path in expected or any(p in ("", ".", "..") for p in path.split("/")):
+                  raise ValueError("Unsafe or duplicate path")
+              expected[path] = mode
+
+          # Inspect every member before writing anything. Never extract links, devices or raw tar paths.
+          with tarfile.open(sys.argv[2], "r:gz") as archive:
+              members = archive.getmembers()
+              top = members[0]
+              if not top.isdir() or "/" in top.name or top.name in ("", ".", ".."):
+                  raise ValueError("Invalid archive root")
+              files = {}
+              observed = {}
+              for member in members[1:]:
+                  prefix, separator, path = member.name.partition("/")
+                  if prefix != top.name or not separator or path in observed:
+                      raise ValueError("Duplicate or misplaced entry")
+                  if member.isdir():
+                      observed[path] = "040000"
+                  elif member.isreg():
+                      observed[path] = "100755" if member.mode & 0o111 else "100644"
+                      files[path] = member
+                  else:
+                      raise ValueError("Unsupported archive entry")
+              require_equal(observed, expected)
+              for item in sorted(tree["tree"], key=lambda entry: entry["path"]):
+                  path = item["path"]
+                  if path in files:
+                      data = archive.extractfile(files[path]).read()
+                      require_equal(hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), item["sha"])
+                      with Path(path).open("xb") as output:
+                          output.write(data)
+                      Path(path).chmod(int(expected[path], 8) & 0o777)
+                  else:
+                      Path(path).mkdir()
+          actual = {}
+          for path in Path(".").rglob("*"):
+              if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                  raise ValueError("Unsupported workspace entry")
+              actual[path.as_posix()] = "040000" if path.is_dir() else (
+                  "100755" if path.stat().st_mode & 0o111 else "100644")
+          require_equal(actual, expected)
+          print("Verified exact extracted inventory and executable modes")
+          PYTHON
+      - name: Check both formats and reject omissions
+        run: python3 -I validate-solutions.py Azesp.FactorySandbox.sln --test-omission
+      - name: Verify native discovery and failure propagation without database access
+        run: |
+          set -euo pipefail
+          dotnet --version | grep '^10[.]'
+          dotnet restore Azesp.FactorySandbox.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905
+          dotnet build Azesp.FactorySandbox.sln -c Release --no-restore
+          python3 -I tests/check-provider-suitability.py
+          python3 -I -B tests/test-provider-evidence.py
+          python3 -I tests/check-native-mtp.py
+  # The existing quality pipeline builds the canonical .sln. Use its same
+  # pinned test workflow for .slnx. Unfiltered runs retain all live provider gates.
+  compatibility:
+    needs: inventory
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
+    with:
+      solution: Azesp.FactorySandbox.slnx
+      artifact-name: solution-compatibility

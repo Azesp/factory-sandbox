@@ -1,0 +1,9 @@
+<Project>
+  <!-- Sandbox-only transitive remediation. See docs/SOLUTION-DEPENDENCIES.md. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Azesp.PostgreSql.Tests' Or '$(MSBuildProjectName)' == 'Azesp.SqlServer.Tests'">
+    <PackageReference Include="SSH.NET" Version="[2026.0.1]" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.16]" PrivateAssets="all" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="[10.0.16]" PrivateAssets="all"
+                      Condition="'$(MSBuildProjectName)' == 'Azesp.SqlServer.Tests'" />
+  </ItemGroup>
+</Project>

@@ -13,6 +13,6 @@ permissions:
   contents: read
 jobs:
   integration:
-    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@03baca526b1823d5ad89ea947b305593e8937ef6
+    uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@f168baa1eb4cbe196dab2c9c6fddeeb79c112d48
     with:
       solution: tests/Azesp.SqlServer.Tests/Azesp.SqlServer.Tests.csproj

@@ -13,4 +13,4 @@ jobs:
   test:
     uses: Azesp/devops/.github/workflows/dotnet-build-test.yml@90440a98592dbc0fe36b152b6d3d9b8d51111978
     with:
-      solution: tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj
+      solution: Azesp.FactorySandbox.sln
