@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>Azesp.TestOps.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
+    <ProjectReference Include="../../sources/testops/src/Azesp.TestOps/Azesp.TestOps.csproj" />
+    <ProjectReference Include="../../sources/dbops/src/Azesp.DbOps/Azesp.DbOps.csproj" />
+    <ProjectReference Include="../../sources/data-access/src/Azesp.DataAccess/Azesp.DataAccess.csproj" />
+    <ProjectReference Include="../../sources/attributes/src/Azesp.Attributes/Azesp.Attributes.csproj" />
+    <ProjectReference Include="../../sources/codegen/src/Azesp.CodeGen/Azesp.CodeGen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <Compile Include="../../sources/codegen/samples/GoodLooks/Catalog.cs" Link="GoodLooks.cs" />
+    <Compile Include="../../sources/forge/src/Azesp.Forge/Catalog.cs" Link="Forge.cs" />
+    <Compile Include="../../sources/dbops/tests/Azesp.DbOps.Tests/InMemoryConnection.cs" Link="InMemoryConnection.cs" />
+  </ItemGroup>
+</Project>
