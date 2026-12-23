@@ -8,3 +8,10 @@ node_modules/
 *.user
 *.pfx
 *.pem
+
+TestResults/
+coverage/
+*.binlog
+*.log
+*.trx
+*-envelope/

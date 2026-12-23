@@ -4,3 +4,7 @@ Read AGENTS.md and central governance. Continue issue #6: validate merged factor
 ## R01-integration handover
 
 Review [the live evidence](docs/R01-CANDIDATE-REPORTING-EVIDENCE.md) for #36. After independent review and the applicable acceptance, record the Sandbox checkpoint in governance. Keep Templates #33 gated on R01 suitability and integration acceptance. No candidate action pin adoption is included.
+
+## Reporting #6
+
+Codex interactive. 13 local unittest cases passed against downloaded native TRX from DevOps run 49211300558. Await native fixture CI. Verify exact-head CI and downloads before acceptance. Independent review required. Order Governance, DevOps, Sandbox, Templates, then consumer pins.

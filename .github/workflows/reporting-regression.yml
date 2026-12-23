@@ -1,0 +1,47 @@
+name: Isolated reporting regression
+on:
+  pull_request:
+    paths:
+      - tests/reporting_regression.py
+      - tests/Azesp.Sandbox.Tests/**
+      - .github/workflows/reporting-regression.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Capture native baseline
+        run: |
+          dotnet test --project tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj -c Release --report-trx --results-directory "$RUNNER_TEMP/native"
+          dotnet test --project generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj -c Release --report-trx --results-directory "$RUNNER_TEMP/native"
+      - name: Read candidate parser only for isolated validation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: ce78ae873fa0160406d382c1a1adf3477c3d523a
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: reporting
+      - name: Verify records and reject mutations
+        run: |
+          files=("$RUNNER_TEMP/native"/Azesp.Sandbox.Tests*.trx)
+          test "${#files[@]}" = 1
+          export NATIVE_TRX="${files[0]}" PYTHONPATH="$PWD/candidate/reporting"
+          python3 -B tests/reporting_regression.py -v
+          python3 -B - <<'PY'
+          import details, os, pathlib
+          rows, errors = details.trx(pathlib.Path(os.environ["NATIVE_TRX"]), 0)
+          assert not errors and len(rows) == 7
+          assert sum(row["name"] == "Duplicate display" for row in rows) == 2
+          assert any(row["outcome"] in ("Skipped","NotExecuted") for row in rows)
+          assert any((row["durationMs"] or 0) >= 50 for row in rows)
+          PY
