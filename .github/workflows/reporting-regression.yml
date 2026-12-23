@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - tests/reporting_regression.py
+      - tests/native_evidence.py
       - tests/Azesp.Sandbox.Tests/**
       - .github/workflows/reporting-regression.yml
   workflow_dispatch:
@@ -22,15 +23,17 @@ jobs:
       - name: Capture native baseline
         run: |
           dotnet test --project tests/Azesp.Sandbox.Tests/Azesp.Sandbox.Tests.csproj -c Release --report-trx --results-directory "$RUNNER_TEMP/native"
-          dotnet test --project generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj -c Release --report-trx --results-directory "$RUNNER_TEMP/native"
-      - name: Read candidate parser only for isolated validation
+          dotnet test --project generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj -c Release --coverlet --coverlet-output-format cobertura --report-trx --results-directory "$RUNNER_TEMP/native"
+      - name: Read candidate reporting tools for isolated validation
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Azesp/devops
-          ref: ce78ae873fa0160406d382c1a1adf3477c3d523a
+          ref: d378ec752b74cd8064760f4042961e10c5ed0f9e
           path: candidate
           persist-credentials: false
-          sparse-checkout: reporting
+          sparse-checkout: |
+            reporting
+            actions/dotnet-build
       - name: Verify records and reject mutations
         run: |
           files=("$RUNNER_TEMP/native"/Azesp.Sandbox.Tests*.trx)
@@ -45,3 +48,38 @@ jobs:
           assert any(row["outcome"] in ("Skipped","NotExecuted") for row in rows)
           assert any((row["durationMs"] or 0) >= 50 for row in rows)
           PY
+      - name: Prepare disposable parallel build
+        run: |
+          mkdir -p fixture/{Library,Client}
+          cat > fixture/Library/Library.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+          </Project>
+          XML
+          echo '#warning Reporting fixture' > fixture/Library/Warning.cs
+          cat > fixture/Client/Client.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            <ItemGroup><ProjectReference Include="../Library/Library.csproj"/></ItemGroup>
+          </Project>
+          XML
+          echo '<Solution><Project Path="Library/Library.csproj"/><Project Path="Client/Client.csproj"/></Solution>' > fixture/Parallel.slnx
+      - name: Exercise candidate MSBuild logger
+        uses: ./candidate/actions/dotnet-build
+        with:
+          solution: fixture/Parallel.slnx
+      - name: Check native builds and coverage rejection
+        env:
+          PROJECT: generated-library/tests/Azesp.FactoryValidation.Tests/Azesp.FactoryValidation.Tests.csproj
+          COVERAGE_OUTCOME: success
+          TEST_OUTCOME: success
+        run: PYTHONPATH="$PWD/candidate/reporting" python3 -B tests/native_evidence.py -v
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: isolated-reporting-builds-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/build-report/
+            ${{ runner.temp }}/rejected-*/build-report/
+          retention-days: 14
+          if-no-files-found: error
