@@ -28,12 +28,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Azesp/devops
-          ref: d378ec752b74cd8064760f4042961e10c5ed0f9e
+          ref: e2adbfce3272fb99b1725b2eb6bfba33cc7feb3e
           path: candidate
           persist-credentials: false
           sparse-checkout: |
             reporting
             actions/dotnet-build
+            .github/workflows
       - name: Verify records and reject mutations
         run: |
           files=("$RUNNER_TEMP/native"/Azesp.Sandbox.Tests*.trx)
@@ -48,6 +49,12 @@ jobs:
           assert any(row["outcome"] in ("Skipped","NotExecuted") for row in rows)
           assert any((row["durationMs"] or 0) >= 50 for row in rows)
           PY
+      - name: Replay managed comment and consolidation regression tests
+        working-directory: candidate
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation"
+          "$RUNNER_TEMP/validation/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s reporting -v
       - name: Prepare disposable parallel build
         run: |
           mkdir -p fixture/{Library,Client}
@@ -74,6 +81,16 @@ jobs:
           COVERAGE_OUTCOME: success
           TEST_OUTCOME: success
         run: PYTHONPATH="$PWD/candidate/reporting" python3 -B tests/native_evidence.py -v
+      - name: Confirm failed builds cannot become successful in consolidation
+        env:
+          REQUIRE_DETAILS: "true"
+        run: |
+          for case in build restore; do
+            rc=0
+            "$RUNNER_TEMP/validation/bin/python" -B candidate/reporting/consolidate.py --input "$RUNNER_TEMP/rejected-$case" --output "$RUNNER_TEMP/summary-$case" --expected build || rc=$?
+            test "$rc" = 1
+            python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert not data["passed"] and not data["missing"] and data["reports"][0]["status"]=="failed"' "$RUNNER_TEMP/summary-$case/summary.json"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

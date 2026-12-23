@@ -81,6 +81,10 @@ class Evidence(unittest.TestCase):
         rows = json.loads((self.root/"test-envelope/test-details.json").read_text())["records"]
         self.assertEqual(sum(int(ET.parse(s).find(".//{*}Counters").get("total")) for s in sources), len({r["id"] for r in rows}))
 
+    def test_repeated_file_is_rejected(self):
+        self.tree.write(self.folder / "duplicate.trx")
+        self.reject()
+
     def test_execution_failure(self):
         self.tree.write(self.path)
         self.assertTrue(details.tests(self.root, self.meta, 0, False))
