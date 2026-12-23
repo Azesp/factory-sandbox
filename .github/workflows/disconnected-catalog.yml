@@ -2,6 +2,7 @@ name: Disconnected product integration
 on:
   pull_request:
     paths:
+      - .github/workflows/reporting-regression.yml
       - tests/disconnected/**
       - .github/workflows/disconnected-catalog.yml
   workflow_dispatch:

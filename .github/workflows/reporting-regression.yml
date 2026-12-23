@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Azesp/devops
-          ref: e2adbfce3272fb99b1725b2eb6bfba33cc7feb3e
+          ref: af07228dc00e81fc30779e81da447e061b601d7a
           path: candidate
           persist-credentials: false
           sparse-checkout: |
@@ -96,7 +96,19 @@ jobs:
         with:
           name: isolated-reporting-builds-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/build-report/
-            ${{ runner.temp }}/rejected-*/build-report/
+            ${{ runner.temp }}/build-report/report.json
+            ${{ runner.temp }}/build-report/build-summary.json
+            ${{ runner.temp }}/build-report/build-details.json
+            ${{ runner.temp }}/build-report/build-report.html
+            ${{ runner.temp }}/build-report/build-report.md
+            ${{ runner.temp }}/build-report/build.log
+            ${{ runner.temp }}/build-report/restore.log
+            ${{ runner.temp }}/rejected-*/build-report/report.json
+            ${{ runner.temp }}/rejected-*/build-report/build-summary.json
+            ${{ runner.temp }}/rejected-*/build-report/build-details.json
+            ${{ runner.temp }}/rejected-*/build-report/build-report.html
+            ${{ runner.temp }}/rejected-*/build-report/build-report.md
+            ${{ runner.temp }}/rejected-*/build-report/build.log
+            ${{ runner.temp }}/rejected-*/build-report/restore.log
           retention-days: 14
           if-no-files-found: error
