@@ -66,3 +66,24 @@ jobs:
           assert len(rows)==1 and rows[0].get("outcome")=="Passed"
           print(rows[0].get("testName"),rows[0].get("duration"))
           PY
+      - name: Verify a failed migration assertion reaches MTP and TRX
+        working-directory: sources/dbops
+        run: |
+          set -eu
+          project=tests/Azesp.DbOps.Tests
+          file="$project/MigrationTests.cs"
+          # Mutate only this disposable checkout after the positive integration.
+          grep -Fq 'Assert.Equal(2, result.AppliedCount);' "$file"
+          sed -i 's/Assert.Equal(2, result.AppliedCount);/Assert.Equal(999, result.AppliedCount);/' "$file"
+          rc=0
+          dotnet test --project "$project/Azesp.DbOps.Tests.csproj" -c Release --report-trx --results-directory "$RUNNER_TEMP/negative" || rc=$?
+          test "$rc" = 2
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          rows = [r for f in (pathlib.Path(os.environ["RUNNER_TEMP"])/"negative").rglob("*.trx")
+                  for r in ET.parse(f).findall(".//{*}UnitTestResult")]
+          failed = [r for r in rows if r.get("outcome")=="Failed"]
+          assert len(failed)==2 and all("OrderedReplay" in r.get("testName") and "999" in "".join(r.itertext()) for r in failed)
+          assert all(r.get("outcome")=="Passed" for r in rows if r not in failed)
+          print("Expected assertion failures",len(failed),"of",len(rows))
+          PY
