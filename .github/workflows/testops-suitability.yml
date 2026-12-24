@@ -2,7 +2,7 @@ name: TestOps isolated suitability
 on:
   push:
     branches: [ci/6-testops13-suitability]
-    paths: ['tests/suitability/**']
+    paths: ['tests/suitability/**', '.github/workflows/testops-suitability.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,6 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
-      NUGET_PACKAGES: ${{ runner.temp }}/packages
     steps:
       - name: Fetch exact fixture only
         run: |
@@ -23,7 +22,7 @@ jobs:
           curl -fsS --retry 2 "https://raw.githubusercontent.com/Azesp/factory-sandbox/$GITHUB_SHA/tests/suitability/verify.py" -o verify.py
           sha256sum verify.py
       - name: Verify candidates without credentials
-        run: python3 -I verify.py
+        run: NUGET_PACKAGES="$RUNNER_TEMP/packages" python3 -I verify.py
       - name: Export public fixture evidence in downloadable job log
         if: always()
         run: |
