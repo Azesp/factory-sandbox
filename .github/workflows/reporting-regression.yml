@@ -110,6 +110,7 @@ jobs:
           name: isolated-reporting-builds-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/build-report/report.json
+            ${{ runner.temp }}/build-report/index.html
             ${{ runner.temp }}/build-report/metrics.json
             ${{ runner.temp }}/build-report/build-summary.json
             ${{ runner.temp }}/build-report/build-details.json
@@ -118,6 +119,7 @@ jobs:
             ${{ runner.temp }}/build-report/build.log
             ${{ runner.temp }}/build-report/restore.log
             ${{ runner.temp }}/rejected-*/build-report/report.json
+            ${{ runner.temp }}/rejected-*/build-report/index.html
             ${{ runner.temp }}/rejected-*/build-report/metrics.json
             ${{ runner.temp }}/summary-build/summary.json
             ${{ runner.temp }}/summary-restore/summary.json
