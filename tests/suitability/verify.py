@@ -76,6 +76,14 @@ pins={'xunit.v3':'4.0.4','Microsoft.Testing.Extensions.TrxReport':'2.5.3','Micro
 tools=root/'tools'
 cache=Path(env['NUGET_PACKAGES'])
 inventory={}
+def proof_ok(proof):
+    require(proof.count('Successfully verified package ')==1 and not re.search('^error:',proof,re.M|re.I),'missing successful signature record')
+    require('Signature type: Repository' in proof and 'NuGet.org Repository by Microsoft' in proof,'missing NuGet repository signature')
+
+def bind(records):
+    material=json.dumps({k:[v['sha256'],v['sha512'],v['owners']] for k,v in records.items()},sort_keys=True).encode()
+    require(hashlib.sha256(material).hexdigest()=='e33121724c9d73d042314b266ba865514deae52b9f114004c0c43fa8258c09ef','package hash or owner drift against 51570255940')
+
 def inspect(pkg):
     with zipfile.ZipFile(pkg) as z:
         meta=ET.fromstring(z.read(next(n for n in z.namelist() if n.endswith('.nuspec')))).find('{*}metadata')
@@ -104,6 +112,7 @@ def inspect(pkg):
         write('packages.json',inventory)
         require(row['signature'],key+' missing signature')
         proof=run('dotnet','nuget','verify',pkg,'--all','--verbosity','detailed')
+        proof_ok(proof)
         row['owners']=re.findall(r'^Owners: (.+)$',proof,re.M)
         expected={'xunit.v3':'xunit','coverlet.mtp':'daveMueller','microsoft.testing.platform':'Microsoft','cyclonedx':'CycloneDX'}.get(name.lower())
         if expected:
@@ -168,6 +177,8 @@ def trace(project,d,version):
                 require('/shared/Microsoft.NETCore.App/10.0.16/' in path,'unexpected shared binary')
         require({'CycloneDX','System.Private.CoreLib'}<=set(files),'missing host')
         write(version+'-assemblies.json',files)
+        fw=Path(files['System.Private.CoreLib']['path']).parent
+        write(version+'-framework.json',{name:dict(path=str(fw/name),sha256=digest(fw/name)) for name in ('System.Formats.Asn1.dll','System.Text.Json.dll')})
     rejects(verify,root/'absent-trace')
     verify(log)
 
@@ -255,6 +266,27 @@ check('negative',negative)
 if checks['sdk']['passed']:
     check('CycloneDX',cli)
 
+def regression(project,d,version):
+    test=d/'Tests.cs'
+    source=test.read_text()
+    test.write_text(source.replace('Calc.Abs(-1)','Calc.Abs(1)'))
+    try:
+        dest=d/'regression'
+        run('dotnet','test','--project',project,'-c','Release','--no-restore','--report-trx','--coverlet','--coverlet-output-format','cobertura','--results-directory',dest)
+        xml,=dest.rglob('*.xml')
+        trx,=dest.rglob('*.trx')
+        shutil.copy(xml,out/(version+'-regression.xml'))
+        shutil.copy(trx,out/(version+'-regression.trx'))
+        node=ET.parse(xml).getroot()
+        require(node.find(".//class[@name='Calc']") is not None,'missing production class')
+        rate=int(node.attrib['branches-covered'])/int(node.attrib['branches-valid'])
+        require(0<rate<1,'did not exercise branch regression')
+        rejects(gate,rate,1,0)
+        rejects(gate,rate,0,1)
+        return dict(branchRate=rate,thresholdRejected=True,regressionRejected=True)
+    finally:
+        test.write_text(source)
+
 def fixture(version):
     d=root/version
     d.mkdir()
@@ -326,6 +358,7 @@ public class Tests {
     require(expected==got,'SBOM difference '+str(expected^got))
     edges=verify_edges(graph,bom)
     check('pack-'+version,lambda:pack(prod,version))
+    check('regression-'+version,lambda:regression(project,d,version))
     return dict(edges=edges,packages=len(expected),sbomMatched=True,lines=cov.attrib["lines-covered"],branches=cov.attrib["branches-covered"])
 
 if checks['sdk']['passed']:
@@ -361,6 +394,14 @@ def bundle():
     docs=[json.loads(p.read_text()) for p in out.glob('cyclonedx-*-deps-*.json')]
     per_target=validate_targets(docs)
     write('target-libraries.json',per_target)
+    variants=json.loads(json.dumps(docs))
+    first=variants[0]
+    items=next(iter(first['targets'].values()))
+    key='System.Text.Json/6.0.2'
+    for mapping in [items,first['libraries']]:
+        mapping['System.Text.Json/6.0.9']=mapping.pop(key)
+    altered=validate_targets(variants)
+    require(sum(key in records for records in altered.values())==1,'target version loss')
     damaged=json.loads(json.dumps(docs))
     del damaged[0]['libraries'][next(iter(damaged[0]['libraries']))]
     rejects(validate_targets,damaged)
@@ -383,7 +424,12 @@ def bundle():
     write('cli-inspection-errors.json',errors)
     tampered=root/'altered.nupkg'
     tampered.write_bytes((root/'cyclonedx.5.2.0.nupkg').read_bytes()[:1000])
-    run('dotnet','nuget','verify',tampered,'--all',fail=True)
+    bind(inventory)
+    altered=dict(inventory)
+    altered['CycloneDX/5.2.0']=dict(altered['CycloneDX/5.2.0'],owners=['wrong'])
+    rejects(bind,altered)
+    rejects(lambda:proof_ok(run('dotnet','nuget','verify',tampered,'--all')))
+    write('replay.json',dict(baseline=51570255940,packages=len(inventory),identicalHashesAndOwners=True,invalidPackageRejected=True,wrongOwnerRejected=True))
     for tool in ['cyclonedx','coverlet.mtp','microsoft.testing.platform','xunit.v3']:
         fetch(f'https://api.nuget.org/v3-flatcontainer/{tool}/index.json',out/(tool+'-versions.json'))
     index=root/'index.json'
@@ -428,10 +474,34 @@ foreach (var pkg in records.EnumerateObject()) {
 output.WriteEndArray();''')
     run('dotnet','run','--project',scanner,'--',out/'cli-versions.json',out/'cli-advisory-candidates.json',out/'cli-matches.json')
     matches=json.loads((out/'cli-matches.json').read_text())
+    attributed={}
+    for tfm,entries in per_target.items():
+        attributed[tfm]=[item for item in matches if (item['name']+'/'+item['version']) in {k.lower() for k in entries}]
+    write('target-advisories.json',attributed)
     require(not errors and not matches,'CLI inspection errors '+str(len(errors))+' advisory matches '+str(len(matches)))
     return len(targets)
 
 check('cli-closure',bundle)
+
+def lifecycle():
+    data={}
+    for tool,current in [('cyclonedx','5.2.0'),('coverlet.mtp','8.0.0'),('microsoft.testing.platform','2.5.3'),('xunit.v3','4.0.4')]:
+        versions=json.loads((out/(tool+'-versions.json')).read_bytes())['versions']
+        latest=max((v for v in versions if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',v)),key=lambda v:tuple(map(int,v.split('.'))))
+        data[tool]=dict(latestStable=latest,metadata={})
+        for version in sorted({current,latest}|({'10.1.1'} if tool=='coverlet.mtp' else set())):
+            url='https://api.nuget.org/v3/registration5-gz-semver2/'+tool+'/'+version+'.json'
+            fetch(url,root/'registration')
+            reg=feed(root/'registration')
+            catalog=reg['catalogEntry']
+            require(catalog.startswith('https://api.nuget.org/'),'untrusted catalog origin')
+            fetch(catalog,root/'catalog')
+            entry=feed(root/'catalog')
+            data[tool]['metadata'][version]=dict(url=url,catalog=catalog,listed=reg.get('listed'),published=entry.get('published'),license=entry.get('licenseExpression'),deprecation=entry.get('deprecation'),hash=entry.get('packageHash'),hashAlgorithm=entry.get('packageHashAlgorithm'),dependencies=entry.get('dependencyGroups'))
+            write('lifecycle.json',data)
+    return {k:v['latestStable'] for k,v in data.items()}
+
+check('lifecycle',lifecycle)
 
 def action(name,sha):
     base=f'https://raw.githubusercontent.com/actions/{name}/{sha}/'
@@ -481,6 +551,9 @@ def reconcile():
     for v in ['8.0.0','10.1.1']:
         required.extend(v+'-'+f for f in ['lock.json','green.json','red.json','bom.json','audit.json','coverage.xml'])
     manifest={p.name:digest(p) for p in out.iterdir() if p.is_file() and p.name!='results.json'}
+    required.extend(['target-advisories.json','replay.json'])
+    for v in ('8.0.0','10.1.1'):
+        required.extend(v+'-'+k for k in ['assemblies.json','host.log','green.trx','red.trx','regression.trx','regression.xml','distribution.json'])
     require(all(k in manifest for k in required),'required evidence missing')
     require(all(value['verified'] for value in inventory.values()),'signature gap')
     write('manifest.json',dict(run=report['run'],attempt=report['attempt'],commit=report['commit'],files=manifest))
