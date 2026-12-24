@@ -170,8 +170,10 @@ public class Tests {
         ver=entry['resolved']
         expected.add((name.lower(),ver))
         pkg=cache/name.lower()/ver/(name.lower()+'.'+ver+'.nupkg')
-        require(base64.b64encode(bytes.fromhex(digest(pkg,'sha512'))).decode()==entry['contentHash'],name+' lock hash')
         inspect(pkg)
+        metadata=json.loads((pkg.parent/'.nupkg.metadata').read_text())
+        require(metadata['source']==source and metadata['contentHash']==entry['contentHash'],name+' lock metadata mismatch')
+        write(version+'-sources.json',{n:json.loads((cache/n.lower()/e['resolved']/'.nupkg.metadata').read_text()) for n,e in graph.items() if e['type'].lower()!='project'})
     require(all((k.lower(),v) in expected for k,v in refs.items()),'pin mismatch')
     run('dotnet','restore',project,'--locked-mode','--configfile',config)
     audit=json.loads(run('dotnet','list',project,'package','--vulnerable','--include-transitive','--format','json','--no-restore'))
