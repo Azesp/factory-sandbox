@@ -111,11 +111,120 @@ def inspect(pkg):
         row['verified']=True
         write('packages.json',inventory)
 
+def prepare_hook():
+    folder=root/'probe'
+    folder.mkdir()
+    (folder/'Probe.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>')
+    (folder/'StartupHook.cs').write_text("""using System;
+using System.IO;
+using System.Reflection;
+using System.Diagnostics;
+public class StartupHook {
+ public static void Initialize() {
+    if (Assembly.GetEntryAssembly()?.GetName().Name?.ToLowerInvariant()!="cyclonedx") return;
+    var dest=Environment.GetEnvironmentVariable("ASSEMBLIES");
+    AppDomain.CurrentDomain.ProcessExit += (_,__) => {
+      var loaded=AppDomain.CurrentDomain.GetAssemblies();
+      using var file=new StreamWriter(dest);
+      file.WriteLine(Environment.Version+"|"+System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
+      foreach(var a in loaded) {
+        if (a.IsDynamic || a.Location.Length==0) continue;
+        var info=FileVersionInfo.GetVersionInfo(a.Location);
+        file.WriteLine(a.GetName().Name+"|"+a.GetName().Version+"|"+info.ProductVersion+"|"+a.Location);
+      }
+    };
+ }
+}""")
+    run('dotnet','build',folder,'-c','Release')
+
+def rejects(fn,*args):
+    try:
+        fn(*args)
+    except (ValueError, FileNotFoundError):
+        return
+    raise ValueError('negative accepted '+fn.__name__)
+
+def trace(project,d,version):
+    reportfile=out/(version+'-loaded.txt')
+    log=out/(version+'-host.log')
+    values=dict(DOTNET_STARTUP_HOOKS=str(root/'probe/bin/Release/net10.0/Probe.dll'),
+                ASSEMBLIES=str(reportfile),DOTNET_HOST_TRACE='1',DOTNET_HOST_TRACEFILE=str(log),
+                COREHOST_TRACE='1',COREHOST_TRACEFILE=str(log))
+    env.update(values)
+    try:
+        run(tools/'dotnet-CycloneDX',project,'-o',d,'--json','--disable-package-restore')
+    finally:
+        for key in values:
+            env.pop(key,None)
+    def verify(file):
+        require(file.stat().st_size>100,'missing trace')
+        lines=reportfile.read_text().splitlines()
+        require(lines[0]=='10.0.16|linux-x64','unreviewed host '+lines[0])
+        files={}
+        for entry in lines[1:]:
+            name,assembly,info,path=entry.split('|')
+            files[name]=dict(path=path,assembly=assembly,version=info,sha256=digest(Path(path)))
+            if name in ('System.Text.Json','System.Formats.Asn1','System.Private.CoreLib'):
+                require('/shared/Microsoft.NETCore.App/10.0.16/' in path,'unexpected shared binary')
+        require({'CycloneDX','System.Private.CoreLib'}<=set(files),'missing host')
+        write(version+'-assemblies.json',files)
+    rejects(verify,root/'absent-trace')
+    verify(log)
+
+def verify_edges(graph,bom):
+    names={n.lower():e['resolved'] for n,e in graph.items() if e['type'].lower()!='project'}
+    expected={(n.lower(),dep.lower()) for n,e in graph.items() if n.lower() in names for dep in e.get('dependencies',{})}
+    refs={x['bom-ref']:x['name'].lower() for x in bom['components'] if x.get('purl','').startswith('pkg:nuget/')}
+    actual={(refs[x['ref']],refs[v]) for x in bom['dependencies'] if x['ref'] in refs for v in x['dependsOn']}
+    require(expected==actual,'edge mismatch '+str(expected^actual))
+    return len(actual)
+
+def pack(prod,version):
+    run('dotnet','pack',prod,'-c','Release','--no-build','-o',prod/'pkg')
+    file,=(prod/'pkg').glob('*.nupkg')
+    def validate(path):
+        with zipfile.ZipFile(path) as z:
+            entries=z.namelist()
+            ns=ET.fromstring(z.read(next(k for k in entries if k.endswith('.nuspec'))))
+            require(not ns.findall('.//{*}dependency') and [k for k in entries if k.lower().endswith('.dll')]==['lib/net10.0/Lib.dll'],'unexpected package payload')
+            return entries
+    write(version+'-distribution.json',dict(files=validate(file),sha256=digest(file)))
+    copy=shutil.copy(file,root/'leak.nupkg')
+    with zipfile.ZipFile(copy,'a') as z:
+        z.write(next(cache.rglob('xunit.v3.assert.dll')),'lib/net10.0/xunit.v3.assert.dll')
+    rejects(validate,copy)
+
+def validate_targets(docs):
+    result={}
+    for doc in docs:
+        for tfm,packages in doc['targets'].items():
+            require(tfm not in result,'duplicate target')
+            result[tfm]={}
+            for key in packages:
+                require(key in doc['libraries'],'missing library '+key)
+                result[tfm][key]=doc['libraries'][key]
+    return result
+
 def cli():
     pkg=root/'cyclonedx.5.2.0.nupkg'
     fetch('https://api.nuget.org/v3-flatcontainer/cyclonedx/5.2.0/cyclonedx.5.2.0.nupkg',pkg)
     inspect(pkg)
-    run('dotnet','tool','install','CycloneDX','--version','5.2.0','--tool-path',tools,'--configfile',config)
+    prepare_hook()
+    local=root/'approved'
+    local.mkdir()
+    shutil.copy(pkg,local/pkg.name)
+    private=root/'install.config'
+    private.write_text(f'<configuration><packageSources><clear/><add key="verified" value="{local}"/></packageSources></configuration>')
+    run('dotnet','tool','install','CycloneDX','--version','5.2.0','--tool-path',tools,'--configfile',private)
+    with zipfile.ZipFile(pkg) as z:
+        for name in z.namelist():
+            if name.endswith('.runtimeconfig.json'):
+                write(name.replace('/','-'),json.loads(z.read(name)))
+        dlls=[p for p in tools.rglob('*.dll') if p.name.lower()=='cyclonedx.dll']
+        require(dlls,'missing installed tool')
+        for path in dlls:
+            require(any(z.read(n)==path.read_bytes() for n in z.namelist() if n.endswith('/'+path.name)),'tool mismatch')
+    write('tool-install.json',{str(p):digest(p) for p in dlls})
     run(tools/'dotnet-CycloneDX','--version')
     return digest(pkg)
 
@@ -194,6 +303,10 @@ public class Tests {
         finally:
             env.pop('FAIL_FIXTURE',None)
         trx,=dest.rglob('*.trx')
+        shutil.copy(trx,out/(version+'-'+dest.name+'.trx'))
+        rejects(ET.parse,root/'absent.trx')
+        outcomes=[x.attrib['outcome'] for x in ET.parse(trx).findall('.//{*}UnitTestResult')]
+        require(outcomes.count('Passed')==3-int(bad) and outcomes.count('Failed')==int(bad) and outcomes.count('NotExecuted')==1,'outcomes '+str(outcomes))
         counts=ET.parse(trx).find('.//{*}Counters').attrib
         write(version+'-'+dest.name+'.json',counts)
         require([int(counts[k]) for k in ('total','passed','failed','notExecuted')]==[4,3-int(bad),int(bad),1],'TRX counts')
@@ -206,12 +319,14 @@ public class Tests {
         rate=int(cov.attrib[kind+'-covered'])/int(cov.attrib[kind+'-valid'])
         gate(rate,1,1)
     require(checks['CycloneDX']['passed'],'CLI unavailable')
-    run(tools/'dotnet-CycloneDX',project,'-o',d,'--json','--disable-package-restore')
+    trace(project,d,version)
     bom=json.loads((d/'bom.json').read_text())
     write(version+'-bom.json',bom)
     got={(x['name'].lower(),x['version']) for x in bom['components'] if x.get('purl','').startswith('pkg:nuget/')}
     require(expected==got,'SBOM difference '+str(expected^got))
-    return dict(packages=len(expected),sbomMatched=True,lines=cov.attrib["lines-covered"],branches=cov.attrib["branches-covered"])
+    edges=verify_edges(graph,bom)
+    check('pack-'+version,lambda:pack(prod,version))
+    return dict(edges=edges,packages=len(expected),sbomMatched=True,lines=cov.attrib["lines-covered"],branches=cov.attrib["branches-covered"])
 
 if checks['sdk']['passed']:
     for ver in ('8.0.0','10.1.1'):
@@ -243,9 +358,13 @@ def feed(path):
     return json.loads(data)
 
 def bundle():
-    libs={}
-    for path in out.glob('cyclonedx-*-deps-*.json'):
-        libs.update(json.loads(path.read_text())['libraries'])
+    docs=[json.loads(p.read_text()) for p in out.glob('cyclonedx-*-deps-*.json')]
+    per_target=validate_targets(docs)
+    write('target-libraries.json',per_target)
+    damaged=json.loads(json.dumps(docs))
+    del damaged[0]['libraries'][next(iter(damaged[0]['libraries']))]
+    rejects(validate_targets,damaged)
+    libs={k:v for entries in per_target.values() for k,v in entries.items()}
     require(libs,'no CLI manifest')
     targets={}
     errors=[]
@@ -254,7 +373,7 @@ def bundle():
             continue
         n,v=key.lower().split('/')
         require(re.fullmatch('[a-z0-9_.+-]+',n) and re.fullmatch('[a-z0-9_.+-]+',v),'invalid package')
-        targets[n]=v
+        targets.setdefault(n,[]).append(v)
         pkg=root/(n+'.'+v+'.nupkg')
         try:
             fetch(f'https://api.nuget.org/v3-flatcontainer/{n}/{v}/{pkg.name}',pkg)
@@ -262,6 +381,11 @@ def bundle():
         except Exception as exc:
             errors.append([key,str(exc)[:160]])
     write('cli-inspection-errors.json',errors)
+    tampered=root/'altered.nupkg'
+    tampered.write_bytes((root/'cyclonedx.5.2.0.nupkg').read_bytes()[:1000])
+    run('dotnet','nuget','verify',tampered,'--all',fail=True)
+    for tool in ['cyclonedx','coverlet.mtp','microsoft.testing.platform','xunit.v3']:
+        fetch(f'https://api.nuget.org/v3-flatcontainer/{tool}/index.json',out/(tool+'-versions.json'))
     index=root/'index.json'
     fetch('https://api.nuget.org/v3/vulnerabilities/index.json',index)
     write('advisory-index.json',feed(index))
@@ -287,7 +411,8 @@ var records = JsonDocument.Parse(File.ReadAllBytes(args[1])).RootElement;
 using var output = new Utf8JsonWriter(File.Create(args[2]));
 output.WriteStartArray();
 foreach (var pkg in records.EnumerateObject()) {
- var version = NuGetVersion.Parse(versions.GetProperty(pkg.Name).GetString());
+ foreach (var selected in versions.GetProperty(pkg.Name).EnumerateArray()) {
+ var version = NuGetVersion.Parse(selected.GetString());
  foreach (var record in pkg.Value.EnumerateArray()) {
   if (VersionRange.Parse(record.GetProperty("versions").GetString()).Satisfies(version)) {
    output.WriteStartObject();
@@ -298,6 +423,7 @@ foreach (var pkg in records.EnumerateObject()) {
    output.WriteEndObject();
   }
  }
+}
 }
 output.WriteEndArray();''')
     run('dotnet','run','--project',scanner,'--',out/'cli-versions.json',out/'cli-advisory-candidates.json',out/'cli-matches.json')
