@@ -1,0 +1,34 @@
+name: TestOps isolated suitability
+on:
+  push:
+    branches: [ci/6-testops13-suitability]
+    paths: ['tests/suitability/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Azesp/factory-sandbox' && github.ref == 'refs/heads/ci/6-testops13-suitability'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      NUGET_PACKAGES: ${{ runner.temp }}/packages
+    steps:
+      - name: Fetch exact fixture only
+        run: |
+          set -euo pipefail
+          test "${#GITHUB_SHA}" = 40
+          curl -fsS --retry 2 "https://raw.githubusercontent.com/Azesp/factory-sandbox/$GITHUB_SHA/tests/suitability/verify.py" -o verify.py
+          sha256sum verify.py
+      - name: Verify candidates without credentials
+        run: python3 -I verify.py
+      - name: Export public fixture evidence in downloadable job log
+        if: always()
+        run: |
+          set -euo pipefail
+          test -s evidence/results.json
+          zip -qr evidence.zip evidence
+          sha256sum evidence.zip
+          base64 -w 3000 evidence.zip | sed 's/^/R01ZIP /'
