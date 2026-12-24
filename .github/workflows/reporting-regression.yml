@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Azesp/devops
-          ref: af07228dc00e81fc30779e81da447e061b601d7a
+          ref: 44fbddb97002e3aad54cefe83259c98af3bde94f
           path: candidate
           persist-credentials: false
           sparse-checkout: |
