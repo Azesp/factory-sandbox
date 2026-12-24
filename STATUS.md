@@ -8,3 +8,7 @@ Unified engineering and knowledge reporting merged in #34 at 4aaca7743e2fdf59beb
 ## R01 live reporting integration
 
 [Sandbox #37](https://github.com/Azesp/factory-sandbox/pull/37) exercised positive, failed, missing and recovery heads through the unchanged trusted publisher and was closed unmerged. The [exact-head evidence](docs/R01-CANDIDATE-REPORTING-EVIDENCE.md) records one managed comment and complete artifact readback. Evidence review remains pending in #36. Candidate pins were used only on the validation branch.
+
+## Reporting #6
+
+Isolated regression job reads DevOps PR 84 candidate parser only. Exercise multiple assemblies, duplicate displays, parameters, delays, skips and negative mutations. Production pins unchanged.

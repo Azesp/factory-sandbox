@@ -1,0 +1,89 @@
+name: Disconnected product integration
+on:
+  pull_request:
+    paths:
+      - .github/workflows/reporting-regression.yml
+      - tests/disconnected/**
+      - .github/workflows/disconnected-catalog.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/testops
+          ref: ea333b606b7bd5d77ba2534fbeb3367b0f99041a
+          persist-credentials: false
+          path: sources/testops
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/dbops
+          ref: 4357f07f65377880fd0192370d87fb0681e34f29
+          persist-credentials: false
+          path: sources/dbops
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/forge
+          ref: 800620d95a5428fb9cd9ec5fdc37e178f311104d
+          persist-credentials: false
+          path: sources/forge
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/attributes
+          ref: ba8ab710effdc04fc0cab915a3e42ebfacf97812
+          persist-credentials: false
+          path: sources/attributes
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/codegen
+          ref: 782696d747287ffdc3bd1da5812134e06fe1e0fc
+          persist-credentials: false
+          path: sources/codegen
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/data-access
+          ref: e5401c0c90e09fcd15ba77493571ac46c336862a
+          persist-credentials: false
+          path: sources/data-access
+      - name: Run disconnected contract with real native discovery
+        run: |
+          cp tests/disconnected/Flow.csproj.in tests/disconnected/Flow.csproj
+          dotnet test --project tests/disconnected/Flow.csproj -c Release --report-trx --results-directory "$RUNNER_TEMP/results"
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          rows = [r for f in (pathlib.Path(os.environ["RUNNER_TEMP"])/"results").rglob("*.trx")
+                  for r in ET.parse(f).findall(".//{*}UnitTestResult")]
+          assert len(rows)==1 and rows[0].get("outcome")=="Passed"
+          print(rows[0].get("testName"),rows[0].get("duration"))
+          PY
+      - name: Verify a failed migration assertion reaches MTP and TRX
+        working-directory: sources/dbops
+        run: |
+          set -eu
+          project=tests/Azesp.DbOps.Tests
+          file="$project/MigrationTests.cs"
+          # Mutate only this disposable checkout after the positive integration.
+          grep -Fq 'Assert.Equal(2, result.AppliedCount);' "$file"
+          sed -i 's/Assert.Equal(2, result.AppliedCount);/Assert.Equal(999, result.AppliedCount);/' "$file"
+          rc=0
+          dotnet test --project "$project/Azesp.DbOps.Tests.csproj" -c Release --report-trx --results-directory "$RUNNER_TEMP/negative" || rc=$?
+          test "$rc" = 2
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          rows = [r for f in (pathlib.Path(os.environ["RUNNER_TEMP"])/"negative").rglob("*.trx")
+                  for r in ET.parse(f).findall(".//{*}UnitTestResult")]
+          failed = [r for r in rows if r.get("outcome")=="Failed"]
+          assert len(failed)==2 and all("OrderedReplay" in r.get("testName") and "999" in "".join(r.itertext()) for r in failed)
+          assert all(r.get("outcome")=="Passed" for r in rows if r not in failed)
+          print("Expected assertion failures",len(failed),"of",len(rows))
+          PY
