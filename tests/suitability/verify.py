@@ -97,9 +97,13 @@ def inspect(pkg):
         require(re.fullmatch('[a-zA-Z0-9_.+-]+',base),'unsafe package id')
         notices=[]
         for i,n in enumerate(z.namelist()):
-            if re.search(r'(^|/)(license|licence|notice|thirdparty|copyright)',n,re.I) and not n.endswith('/'):
+            if re.search(r'(^|/)(license|licence|notice|thirdparty|copyright|osmfeula)',n,re.I) and not n.endswith('/'):
                 file=base+'-'+str(i)+'.txt'
-                (out/file).write_bytes(z.read(n))
+                if 'eula' in n.lower():
+                    file+='.sha256'
+                    (out/file).write_text(hashlib.sha256(z.read(n)).hexdigest())
+                else:
+                    (out/file).write_bytes(z.read(n))
                 notices.append([n,file])
             if n.endswith('.deps.json') and name.lower()=='cyclonedx':
                 write(base+'-deps-'+str(i)+'.json',json.loads(z.read(n)))
@@ -181,6 +185,12 @@ def trace(project,d,version,candidate=False):
         write(version+'-framework.json',{name:dict(path=str(fw/name),sha256=digest(fw/name)) for name in ('System.Formats.Asn1.dll','System.Text.Json.dll')})
     rejects(verify,root/'absent-trace')
     verify(log)
+    original=reportfile.read_text()
+    try:
+        reportfile.write_text(original.replace('10.0.16|linux-x64','6.0.2|linux-x64'))
+        rejects(verify,log)
+    finally:
+        reportfile.write_text(original)
 
 def verify_edges(graph,bom):
     names={n.lower():e['resolved'] for n,e in graph.items() if e['type'].lower()!='project'}
@@ -357,6 +367,9 @@ public class Tests {
     got={(x['name'].lower(),x['version']) for x in bom['components'] if x.get('purl','').startswith('pkg:nuget/')}
     require(expected==got,'SBOM difference '+str(expected^got))
     edges=verify_edges(graph,bom)
+    changed=json.loads(json.dumps(bom))
+    next(x for x in changed['dependencies'] if x['ref'].startswith('pkg:nuget/') and x['dependsOn'])['dependsOn'].pop()
+    rejects(verify_edges,graph,changed)
     check('pack-'+version,lambda:pack(prod,version))
     check('regression-'+version,lambda:regression(project,d,version))
     return dict(edges=edges,packages=len(expected),sbomMatched=True,lines=cov.attrib["lines-covered"],branches=cov.attrib["branches-covered"])
@@ -525,6 +538,9 @@ def alternative():
                 if n.endswith('.runtimeconfig.json'):
                     write(n.replace('/','-'),json.loads(archive.read(n)))
         graph=bundle(True)
+        terms={k:v['license'] for k,v in inventory.items() if v['license'] not in ('MIT','Apache-2.0')}
+        write('unapproved-terms.json',terms)
+        require(not terms,'candidate blocked before install by '+str(sorted(terms)))
         private=root/'candidate.config'
         private.write_text(f'<configuration><packageSources><clear/><add key="verified" value="{folder}"/></packageSources></configuration>')
         run('dotnet','tool','install','CycloneDX','--version','6.3.2','--tool-path',tools,'--configfile',private)
@@ -546,6 +562,56 @@ def alternative():
         out,inventory,tools=previous
 
 check('alternative-6.3.2',alternative)
+
+def compare_releases():
+    # Static archive review only. No restoration, installation or execution.
+    releases=json.loads((out/'cyclonedx-versions.json').read_bytes())['versions']
+    releases=releases[releases.index('5.2.0'):]
+    metadata={}
+    def archive(name,version):
+        require(re.fullmatch('[a-z0-9.+-]+',version) and re.fullmatch('[a-z0-9.-]+',name),'unexpected coordinate')
+        key=name+'/'+version
+        target=root/(name+'.'+version+'.nupkg')
+        if key not in metadata:
+            url='https://api.nuget.org/v3-flatcontainer/'+key+'/'+target.name
+            fetch(url,target)
+            proof=run('dotnet','nuget','verify',target,'--all','--verbosity','detailed')
+            proof_ok(proof)
+            with zipfile.ZipFile(target) as z:
+                meta=ET.fromstring(z.read(next(n for n in z.namelist() if n.endswith('.nuspec')))).find('{*}metadata')
+                require(meta.findtext('{*}id').lower()==name and meta.findtext('{*}version')==version,'identity drift')
+                owners=re.findall(r'^Owners: (.+)$',proof,re.M)
+                if name=='cyclonedx':
+                    require('CycloneDX' in owners,'owner mismatch')
+                terms=meta.findtext('{*}license')
+                files={n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if re.search('license|eula|notice',n,re.I)}
+                metadata[key]=dict(url=url,sha256=digest(target),sha512=digest(target,'sha512'),owners=owners,terms=terms,files=files)
+                if terms and 'eula' in terms.lower():
+                    require(terms in files,'missing agreement')
+                    # Record hash and applicability indicators without redistributing binary terms.
+                    agreement=z.read(terms).decode('utf-8-sig').lower()
+                    metadata[key]['feeLanguage']='fee' in agreement and 'revenue' in agreement
+                write('release-archives.json',metadata)
+        return target
+    rows={}
+    for version in releases:
+        pkg=archive('cyclonedx',version)
+        with zipfile.ZipFile(pkg) as z:
+            targets=validate_targets([json.loads(z.read(n)) for n in z.namelist() if n.endswith('.deps.json')])
+        require(targets,'missing runtime manifest')
+        rows[version]={}
+        for tfm,items in targets.items():
+            libs=[x.lower() for x in items if x.lower().split('/')[0] in ('json.more.net','jsonpointer.net','jsonschema.net','system.formats.asn1','system.text.json')]
+            terms={}
+            for x in libs:
+                if x.startswith('json'):
+                    archive(*x.split('/'))
+                    terms[x]=metadata[x]['terms']
+            rows[version][tfm]=dict(selectedLibraries=libs,terms=terms,feeReview=any('eula' in str(v).lower() for v in terms.values()))
+        write('release-comparison.json',rows)
+    return len(rows)
+
+check('release-screen',compare_releases)
 
 def action(name,sha):
     base=f'https://raw.githubusercontent.com/actions/{name}/{sha}/'
