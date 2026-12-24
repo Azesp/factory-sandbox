@@ -153,7 +153,7 @@ def rejects(fn,*args):
         return
     raise ValueError('negative accepted '+fn.__name__)
 
-def trace(project,d,version):
+def trace(project,d,version,candidate=False):
     reportfile=out/(version+'-loaded.txt')
     log=out/(version+'-host.log')
     values=dict(DOTNET_STARTUP_HOOKS=str(root/'probe/bin/Release/net10.0/Probe.dll'),
@@ -161,7 +161,7 @@ def trace(project,d,version):
                 COREHOST_TRACE='1',COREHOST_TRACEFILE=str(log))
     env.update(values)
     try:
-        run(tools/'dotnet-CycloneDX',project,'-o',d,'--json','--disable-package-restore')
+        run(tools/'dotnet-CycloneDX',project,'-o',d,*(['--output-format','Json'] if candidate else ['--json']),'--disable-package-restore')
     finally:
         for key in values:
             env.pop(key,None)
@@ -390,21 +390,22 @@ def feed(path):
         data=gzip.decompress(data)
     return json.loads(data)
 
-def bundle():
+def bundle(candidate=False):
     docs=[json.loads(p.read_text()) for p in out.glob('cyclonedx-*-deps-*.json')]
     per_target=validate_targets(docs)
     write('target-libraries.json',per_target)
-    variants=json.loads(json.dumps(docs))
-    first=variants[0]
-    items=next(iter(first['targets'].values()))
-    key='System.Text.Json/6.0.2'
-    for mapping in [items,first['libraries']]:
-        mapping['System.Text.Json/6.0.9']=mapping.pop(key)
-    altered=validate_targets(variants)
-    require(sum(key in records for records in altered.values())==1,'target version loss')
-    damaged=json.loads(json.dumps(docs))
-    del damaged[0]['libraries'][next(iter(damaged[0]['libraries']))]
-    rejects(validate_targets,damaged)
+    if not candidate:
+        variants=json.loads(json.dumps(docs))
+        first=variants[0]
+        items=next(iter(first['targets'].values()))
+        key='System.Text.Json/6.0.2'
+        for mapping in [items,first['libraries']]:
+            mapping['System.Text.Json/6.0.9']=mapping.pop(key)
+        altered=validate_targets(variants)
+        require(sum(key in records for records in altered.values())==1,'target version loss')
+        damaged=json.loads(json.dumps(docs))
+        del damaged[0]['libraries'][next(iter(damaged[0]['libraries']))]
+        rejects(validate_targets,damaged)
     libs={k:v for entries in per_target.values() for k,v in entries.items()}
     require(libs,'no CLI manifest')
     targets={}
@@ -422,16 +423,17 @@ def bundle():
         except Exception as exc:
             errors.append([key,str(exc)[:160]])
     write('cli-inspection-errors.json',errors)
-    tampered=root/'altered.nupkg'
-    tampered.write_bytes((root/'cyclonedx.5.2.0.nupkg').read_bytes()[:1000])
-    bind(inventory)
-    altered=dict(inventory)
-    altered['CycloneDX/5.2.0']=dict(altered['CycloneDX/5.2.0'],owners=['wrong'])
-    rejects(bind,altered)
-    rejects(lambda:proof_ok(run('dotnet','nuget','verify',tampered,'--all')))
-    write('replay.json',dict(baseline=51570255940,packages=len(inventory),identicalHashesAndOwners=True,invalidPackageRejected=True,wrongOwnerRejected=True))
-    for tool in ['cyclonedx','coverlet.mtp','microsoft.testing.platform','xunit.v3']:
-        fetch(f'https://api.nuget.org/v3-flatcontainer/{tool}/index.json',out/(tool+'-versions.json'))
+    if not candidate:
+        tampered=root/'altered.nupkg'
+        tampered.write_bytes((root/'cyclonedx.5.2.0.nupkg').read_bytes()[:1000])
+        bind(inventory)
+        altered=dict(inventory)
+        altered['CycloneDX/5.2.0']=dict(altered['CycloneDX/5.2.0'],owners=['wrong'])
+        rejects(bind,altered)
+        rejects(lambda:proof_ok(run('dotnet','nuget','verify',tampered,'--all')))
+        write('replay.json',dict(baseline=51570255940,packages=len(inventory),identicalHashesAndOwners=True,invalidPackageRejected=True,wrongOwnerRejected=True))
+        for tool in ['cyclonedx','coverlet.mtp','microsoft.testing.platform','xunit.v3']:
+            fetch(f'https://api.nuget.org/v3-flatcontainer/{tool}/index.json',out/(tool+'-versions.json'))
     index=root/'index.json'
     fetch('https://api.nuget.org/v3/vulnerabilities/index.json',index)
     write('advisory-index.json',feed(index))
@@ -446,7 +448,7 @@ def bundle():
     write('cli-advisory-candidates.json',hits)
     write('cli-versions.json',targets)
     scanner=root/'scanner'
-    scanner.mkdir()
+    scanner.mkdir(exist_ok=True)
     (scanner/'Audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><Reference Include="NuGet.Versioning"><HintPath>$(MSBuildBinPath)/NuGet.Versioning.dll</HintPath></Reference></ItemGroup></Project>')
     (scanner/'Program.cs').write_text('''using System;
 using System.IO;
@@ -503,6 +505,48 @@ def lifecycle():
 
 check('lifecycle',lifecycle)
 
+def alternative():
+    # NuGet catalog preflight 51575128740. Apache-2.0 v6.3.2.
+    global out,inventory,tools
+    previous=(out,inventory,tools)
+    out=out/'candidate'
+    out.mkdir()
+    inventory={}
+    tools=root/'newtools'
+    try:
+        folder=root/'newfeed'
+        folder.mkdir()
+        pkg=folder/'cyclonedx.6.3.2.nupkg'
+        fetch('https://api.nuget.org/v3-flatcontainer/cyclonedx/6.3.2/'+pkg.name,pkg)
+        require(base64.b64decode('g+Xna2tAlyUcf2rIzl8XWS1DP9urXFEcF+P36EdQcUj9OPo6iGzJg7mOAjn2jyz56YkwyevyLGwQlVwleKbI1g==').hex()==digest(pkg,'sha512'),'candidate catalog hash mismatch')
+        inspect(pkg)
+        with zipfile.ZipFile(pkg) as archive:
+            for n in archive.namelist():
+                if n.endswith('.runtimeconfig.json'):
+                    write(n.replace('/','-'),json.loads(archive.read(n)))
+        graph=bundle(True)
+        private=root/'candidate.config'
+        private.write_text(f'<configuration><packageSources><clear/><add key="verified" value="{folder}"/></packageSources></configuration>')
+        run('dotnet','tool','install','CycloneDX','--version','6.3.2','--tool-path',tools,'--configfile',private)
+        run(tools/'dotnet-CycloneDX','--version')
+        graphs={}
+        for v in ['8.0.0','10.1.1']:
+            d=root/v
+            (d/'bom.json').unlink()
+            trace(d/'Fixture.csproj',d,v,True)
+            bom=json.loads((d/'bom.json').read_text())
+            write(v+'-bom.json',bom)
+            graphdata=json.loads((d/'packages.lock.json').read_text())['dependencies']['net10.0']
+            expected={(n.lower(),e['resolved']) for n,e in graphdata.items() if e['type'].lower()!='project'}
+            actual={(x['name'].lower(),x['version']) for x in bom['components'] if x.get('purl','').startswith('pkg:nuget/')}
+            require(expected==actual,'candidate graph mismatch '+str(expected^actual))
+            graphs[v]=dict(packages=len(actual),edges=verify_edges(graphdata,bom))
+        return dict(dependencies=graph,graphs=graphs)
+    finally:
+        out,inventory,tools=previous
+
+check('alternative-6.3.2',alternative)
+
 def action(name,sha):
     base=f'https://raw.githubusercontent.com/actions/{name}/{sha}/'
     lock=out/(name+'-lock.json')
@@ -550,7 +594,7 @@ def reconcile():
     required=['execution.log','packages.json','cli-matches.json','buffers-files.json','cli-versions.json']
     for v in ['8.0.0','10.1.1']:
         required.extend(v+'-'+f for f in ['lock.json','green.json','red.json','bom.json','audit.json','coverage.xml'])
-    manifest={p.name:digest(p) for p in out.iterdir() if p.is_file() and p.name!='results.json'}
+    manifest={str(p.relative_to(out)):digest(p) for p in out.rglob('*') if p.is_file() and p.name!='results.json'}
     required.extend(['target-advisories.json','replay.json'])
     for v in ('8.0.0','10.1.1'):
         required.extend(v+'-'+k for k in ['assemblies.json','host.log','green.trx','red.trx','regression.trx','regression.xml','distribution.json'])
@@ -561,5 +605,5 @@ def reconcile():
 
 check('evidence',reconcile)
 write('results.json',report)
-(out/'index.html').write_text('<!doctype html><meta charset=utf-8><title>R01</title><h1>TestOps tooling — blocked</h1><pre>'+html.escape(json.dumps(report,indent=2))+'</pre><h2>Evidence</h2>'+''.join(f'<p><a href="{p.name}">{p.name}</a></p>' for p in sorted(out.iterdir())))
+(out/'index.html').write_text('<!doctype html><meta charset=utf-8><title>R01</title><h1>TestOps tooling — blocked</h1><pre>'+html.escape(json.dumps(report,indent=2))+'</pre><h2>Evidence</h2>'+''.join(f'<p><a href="{p.name}">{p.name}</a></p>' for p in sorted(out.iterdir()) if p.is_file()))
 sys.exit(1 if report['blockers'] or not all(c['passed'] for c in checks.values()) else 0)
