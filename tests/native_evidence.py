@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -22,34 +23,50 @@ class NativeEvidence(unittest.TestCase):
         self.assertTrue(any(p["durationMs"] > 0 for p in projects))
         self.assertTrue({"net10.0","netstandard2.1"} <= {p["framework"] for p in projects})
 
-    def reject(self, phase, command):
+    def reject(self, phase, project, diagnostic):
         root = TEMP/("rejected-"+phase)
         root.mkdir()
-        command.append(f"-logger:{TEMP}/Logger.dll;{root}/{phase}.events")
-        self.assertNotEqual(0, details.execute(root, phase, command))
-        self.assertTrue(details.builds(root, details.metadata(root)))
+        # Give each case the same logger layout as the action, without
+        # overwriting the parallel build's events or command records.
+        shutil.copyfile(TEMP/"Logger.dll", root/"Logger.dll")
+        with patch.dict(os.environ, {"RUNNER_TEMP": str(root)}):
+            restore = details.execute(root, "restore", [
+                "dotnet", "restore", project, f"-logger:{root}/Logger.dll;{root}/restore.events"])
+            if phase == "build":
+                self.assertEqual(0, restore)
+                self.assertNotEqual(0, details.execute(root, "build", [
+                    "dotnet", "build", project, "-c", "Release", "--no-restore", "--nologo",
+                    f"-logger:{root}/Logger.dll;{root}/build.events"]))
+            else:
+                self.assertNotEqual(0, restore)
+            self.assertTrue(details.builds(root, details.metadata(root)))
         folder = root/"build-report"
         report = json.loads((folder/"report.json").read_text())
         self.assertFalse(report["qualityGate"]["passed"])
-        self.assertTrue((folder/(phase+".log")).stat().st_size)
-        return json.loads((folder/"metrics.json").read_text())
+        self.assertIn(diagnostic, (folder/(phase+".log")).read_text())
+        metrics = json.loads((folder/"metrics.json").read_text())
+        self.assertEqual({"error:" + diagnostic}, {
+            code for code in metrics["diagnosticCounts"] if code.startswith("error:")})
+        return metrics
 
     def test_compile_error(self):
         source = Path("fixture/Client/Bad.cs")
         source.write_text("public class Bad : MissingBase {}")
         try:
-            metrics = self.reject("build", ["dotnet","build","fixture/Client/Client.csproj","-c","Release","--no-restore"])
-            self.assertIn("error:CS0246",metrics["diagnosticCounts"])
+            metrics = self.reject("build", "fixture/Client/Client.csproj", "CS0246")
+            self.assertEqual("success", metrics["restore"])
+            self.assertEqual("failure", metrics["compile"])
         finally:
             source.unlink()
 
     def test_bad_restore(self):
-        path = Path("fixture/Broken.csproj")
+        folder = Path("fixture/Broken")
+        (folder/"empty-feed").mkdir(parents=True)
+        path = folder/"Broken.csproj"
         path.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>'
+                        '<PropertyGroup><RestoreSources>$(MSBuildProjectDirectory)/empty-feed</RestoreSources></PropertyGroup>'
                         '<ItemGroup><PackageReference Include="Sandbox.Nonexistent" Version="1.0.0"/></ItemGroup></Project>')
-        source = TEMP/"empty-feed"
-        source.mkdir()
-        result = self.reject("restore", ["dotnet","restore",str(path),"--source",str(source)])
+        result = self.reject("restore", str(path), "NU1101")
         self.assertEqual("failure", result["restore"])
         self.assertEqual("skipped", result["compile"])
 
