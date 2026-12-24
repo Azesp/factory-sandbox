@@ -49,7 +49,7 @@ jobs:
                   return
               raise ValueError('mutation accepted')
           save('results.json',results)
-          for path in ['scripts/r01_modules.py','scripts/test-r01-modules.py','planning/assessments/R01-entry-points.tsv','planning/assessments/R01-emitted-packages.tsv']:
+          for path in ['scripts/replay_r01_setup.py','scripts/verify_r01_setup.py','scripts/r01_modules.py','scripts/test-r01-modules.py','planning/assessments/R01-entry-points.tsv','planning/assessments/R01-emitted-packages.tsv']:
               Path(path).parent.mkdir(exist_ok=True,parents=True)
               call('curl','-fsS','--retry','2','https://raw.githubusercontent.com/Azesp/azesp-governance/'+gov+'/'+path,'-o',path)
               shutil.copy(path,dest)
