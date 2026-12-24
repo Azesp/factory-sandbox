@@ -130,6 +130,54 @@ jobs:
                       results[label]=dict(error=str(e)[:450])
                       print(label,str(e)[:250],flush=True)
                   save('results.json',results)
+          def rights(record):
+              grant=record.get('license')
+              require(isinstance(grant,str) and grant.strip() and grant not in ('UNKNOWN','UNLICENSED'),'unidentified grant')
+              if record.get('name')=='@protobuf-ts/runtime':
+                  require(set(grant.replace('(','').replace(')','').split(' AND '))=={'Apache-2.0','BSD-3-Clause'},'incomplete composite')
+          def notices(label):
+              installed=json.loads((dest/(label+'-rights.json')).read_bytes())
+              findings=[]
+              for path,row in installed.items():
+                  if row.get('omitted'):
+                      findings.append([path,'not installed on linux'])
+                      continue
+                  try:
+                      rights(row)
+                  except ValueError as error:
+                      findings.append([path,str(error)])
+                  if not row['notices']:
+                      findings.append([path,'manual notice review required'])
+              save(label+'-rights-gaps.json',findings)
+              return installed
+          
+          def scope():
+              for name in mod.ACTIONS:
+                  for label in [name,'adopted-'+name]:
+                      require(isinstance(results.get(label),list),label+' not rebuilt')
+                      records=notices(label)
+                      if name.endswith('artifact'):
+                          buf=next(r for r in records.values() if r.get('name')=='buffers' and r['version']=='0.1.1')
+                          refused(rights,buf)
+                          composite=next(r for r in records.values() if r.get('name')=='@protobuf-ts/runtime')
+                          rights(composite)
+                          refused(rights,dict(composite,license='Apache-2.0'))
+                          require(all('buffers@0.1.1' in row['packages'] for row in results[label]),'buffers disposition changed')
+                      def feed(path):
+                          require(path.is_file() and isinstance(json.loads(path.read_bytes()),dict) and path.stat().st_size>2,'missing advisory data')
+                      feed(dest/(label+'-advisories.json'))
+                      refused(feed,dest/'absent.json')
+              script=root/'audit.cjs'
+              script.write_text("const fs=require('node:fs'),semver=require('module').createRequire(process.argv[3])('semver'), assert=require('assert/strict')\nconst read=n=>JSON.parse(fs.readFileSync(n+'.json'))\nconst report=read('results'), matrix={}, findings={}\nfor(const [label,rows] of Object.entries(report)){\n if(!Array.isArray(rows)||label=='versions')continue\n const lock=read(label+'-lock'),feed=read(label+'-advisories'),rights=read(label+'-rights')\n const packages={},matches={}\n for(const [path,v] of Object.entries(lock)){\n  if(!path)continue\n  const name=v.name||path.split('node_modules/').pop(),spec=name+'@'+v.version\n  const entries=rows.filter(r=>r.packages.includes(spec)).map(r=>r.id)\n  const notice=rights[path]\n  packages[path]={spec,entries,dev:!!v.dev,license:notice.license||v.license||null,notices:notice.notices,omitted:notice.omitted,integrity:v.integrity,resolved:v.resolved}\n  for(const a of feed[name]||[]){\n   assert(semver.validRange(a.vulnerable_versions))\n   if(!semver.satisfies(v.version,a.vulnerable_versions))continue\n   const id=spec+'/'+a.id\n   const prev=matches[id]\n   matches[id]={spec,entries,dev:!!v.dev&&(prev?.dev??true),severity:a.severity,url:a.url,range:a.vulnerable_versions,disposition:entries.length?'block emitted':'retain build or non-emitted lock review'}\n  }\n }\n const count=items=>['critical','high'].map(s=>items.filter(a=>a.severity==s).length)\n console.log(label,'lock',count(Object.values(matches).filter(a=>!a.dev)),'all',count(Object.values(matches)),'entries',rows.map(r=>[r.id,count(Object.values(matches).filter(a=>a.entries.includes(r.id))),r.comparison]))\n matrix[label]=packages;findings[label]=matches\n}\nfs.writeFileSync('rights-matrix.json',JSON.stringify(matrix))\nfs.writeFileSync('advisory-matrix.json',JSON.stringify(findings,null,2))\n")
+              call('node',script,'--',str(Path(shutil.which('npm')).resolve()),cwd=dest)
+              return dict(missingAdvisoryRejected=True,missingGrantRejected=True,partialCompositeRejected=True)
+          try:
+              results['policyTests']=scope()
+          except Exception as exc:
+              results['policyTests']=dict(error=str(exc)[:420])
+          print(results['policyTests'])
+          save('results.json',results)
+          
           sys.exit('Review required. No adoption authority.')
           PYTHON
       - name: Export public fixture evidence in downloadable job log
