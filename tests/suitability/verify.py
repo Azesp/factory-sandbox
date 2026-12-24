@@ -206,12 +206,12 @@ public class Tests {
         rate=int(cov.attrib[kind+'-covered'])/int(cov.attrib[kind+'-valid'])
         gate(rate,1,1)
     require(checks['CycloneDX']['passed'],'CLI unavailable')
-    run(tools/'dotnet-CycloneDX',project,'-o',d,'-F','Json','--disable-package-restore')
+    run(tools/'dotnet-CycloneDX',project,'-o',d,'--json','--disable-package-restore')
     bom=json.loads((d/'bom.json').read_text())
     write(version+'-bom.json',bom)
     got={(x['name'].lower(),x['version']) for x in bom['components'] if x.get('purl','').startswith('pkg:nuget/')}
     require(expected==got,'SBOM difference '+str(expected^got))
-    return len(expected)
+    return dict(packages=len(expected),sbomMatched=True,lines=cov.attrib["lines-covered"],branches=cov.attrib["branches-covered"])
 
 if checks['sdk']['passed']:
     for ver in ('8.0.0','10.1.1'):
@@ -235,6 +235,13 @@ def licenses():
 
 check('licenses',licenses)
 
+def feed(path):
+    import gzip
+    data=path.read_bytes()
+    if data.startswith(b'\x1f\x8b'):
+        data=gzip.decompress(data)
+    return json.loads(data)
+
 def bundle():
     libs={}
     for path in out.glob('cyclonedx-*-deps-*.json'):
@@ -257,18 +264,45 @@ def bundle():
     write('cli-inspection-errors.json',errors)
     index=root/'index.json'
     fetch('https://api.nuget.org/v3/vulnerabilities/index.json',index)
-    write('advisory-index.json',json.loads(index.read_text()))
+    write('advisory-index.json',feed(index))
     hits={}
-    for page in json.loads(index.read_text()):
+    for page in feed(index):
         url=page['@id']
         require(url.startswith('https://api.nuget.org/v3-vulnerabilities/'),'audit origin')
         fetch(url,root/'page.json')
-        for name,records in json.loads((root/'page.json').read_text()).items():
+        for name,records in feed(root/'page.json').items():
             if name in targets:
                 hits.setdefault(name,[]).extend(records)
     write('cli-advisory-candidates.json',hits)
     write('cli-versions.json',targets)
-    require(not errors and not hits,'CLI package or advisory scope needs review')
+    scanner=root/'scanner'
+    scanner.mkdir()
+    (scanner/'Audit.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><Reference Include="NuGet.Versioning"><HintPath>$(MSBuildBinPath)/NuGet.Versioning.dll</HintPath></Reference></ItemGroup></Project>')
+    (scanner/'Program.cs').write_text('''using System;
+using System.IO;
+using System.Text.Json;
+using NuGet.Versioning;
+var versions = JsonDocument.Parse(File.ReadAllBytes(args[0])).RootElement;
+var records = JsonDocument.Parse(File.ReadAllBytes(args[1])).RootElement;
+using var output = new Utf8JsonWriter(File.Create(args[2]));
+output.WriteStartArray();
+foreach (var pkg in records.EnumerateObject()) {
+ var version = NuGetVersion.Parse(versions.GetProperty(pkg.Name).GetString());
+ foreach (var record in pkg.Value.EnumerateArray()) {
+  if (VersionRange.Parse(record.GetProperty("versions").GetString()).Satisfies(version)) {
+   output.WriteStartObject();
+   output.WriteString("name",pkg.Name);
+   output.WriteString("version",version.ToString());
+   output.WritePropertyName("advisory");
+   record.WriteTo(output);
+   output.WriteEndObject();
+  }
+ }
+}
+output.WriteEndArray();''')
+    run('dotnet','run','--project',scanner,'--',out/'cli-versions.json',out/'cli-advisory-candidates.json',out/'cli-matches.json')
+    matches=json.loads((out/'cli-matches.json').read_text())
+    require(not errors and not matches,'CLI inspection errors '+str(len(errors))+' advisory matches '+str(len(matches)))
     return len(targets)
 
 check('cli-closure',bundle)
@@ -277,6 +311,14 @@ def action(name,sha):
     base=f'https://raw.githubusercontent.com/actions/{name}/{sha}/'
     lock=out/(name+'-lock.json')
     fetch(base+'package-lock.json',lock)
+    entries={'checkout':[''],'upload-artifact':['upload/','merge/'],'setup-dotnet':['setup/','cache-save/'],'download-artifact':['']}
+    files={}
+    for folder in entries[name]:
+        path='dist/'+folder+'index.js'
+        file=root/'bundle.js'
+        fetch(base+path,file)
+        files[path]=dict(sha256=digest(file),size=file.stat().st_size,buffersMarker=b'node_modules/buffers/' in file.read_bytes())
+    write(name+'-entries.json',files)
     graph=json.loads(lock.read_text())['packages']
     matches={k:v for k,v in graph.items() if k.endswith('/buffers')}
     for path in ['LICENSE','dist/licenses.txt']:
@@ -308,6 +350,17 @@ def action(name,sha):
 
 for name,sha in {"checkout":"11d5960a326750d5838078e36cf38b85af677262","setup-dotnet":"67a3573c9a986a3f9c594539f4ab511d57bb3ce9","upload-artifact":"ea165f8d65b6e75b540449e92b4886f43607fa02","download-artifact":"d3f86a106a0bac45b974a628896c90dbdf5c8093"}.items():
     check(name,lambda:action(name,sha))
+def reconcile():
+    required=['execution.log','packages.json','cli-matches.json','buffers-files.json','cli-versions.json']
+    for v in ['8.0.0','10.1.1']:
+        required.extend(v+'-'+f for f in ['lock.json','green.json','red.json','bom.json','audit.json','coverage.xml'])
+    manifest={p.name:digest(p) for p in out.iterdir() if p.is_file() and p.name!='results.json'}
+    require(all(k in manifest for k in required),'required evidence missing')
+    require(all(value['verified'] for value in inventory.values()),'signature gap')
+    write('manifest.json',dict(run=report['run'],attempt=report['attempt'],commit=report['commit'],files=manifest))
+    return len(manifest)
+
+check('evidence',reconcile)
 write('results.json',report)
 (out/'index.html').write_text('<!doctype html><meta charset=utf-8><title>R01</title><h1>TestOps tooling — blocked</h1><pre>'+html.escape(json.dumps(report,indent=2))+'</pre><h2>Evidence</h2>'+''.join(f'<p><a href="{p.name}">{p.name}</a></p>' for p in sorted(out.iterdir())))
 sys.exit(1 if report['blockers'] or not all(c['passed'] for c in checks.values()) else 0)
