@@ -2,7 +2,7 @@ name: R01 bundle suitability
 on:
   push:
     branches: [ci/6-testops13-suitability]
-    paths: ['.github/workflows/r01-bundles.yml']
+    paths: ['.github/workflows/r01-bundles.yml', 'tests/suitability/verify.py']
   workflow_dispatch:
 permissions:
   contents: read

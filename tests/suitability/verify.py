@@ -329,7 +329,12 @@ public class Tests {
         metadata=json.loads((pkg.parent/'.nupkg.metadata').read_text())
         require(metadata['source']==source and metadata['contentHash']==entry['contentHash'],name+' lock metadata mismatch')
         write(version+'-sources.json',{n:json.loads((cache/n.lower()/e['resolved']/'.nupkg.metadata').read_text()) for n,e in graph.items() if e['type'].lower()!='project'})
-    require(all((k.lower(),v) in expected for k,v in refs.items()),'pin mismatch')
+    def exact(resolved):
+        require(all((k.lower(),v) in resolved for k,v in refs.items()),'pin mismatch')
+        require([v for k,v in resolved if k=='coverlet.mtp']==[version],'duplicate pin')
+    exact(expected)
+    rejects(exact,(expected-{('coverlet.mtp',version)})|{('coverlet.mtp','7.0.0')})
+    rejects(exact,expected|{('coverlet.mtp','0.0.0')})
     run('dotnet','restore',project,'--locked-mode','--configfile',config)
     audit=json.loads(run('dotnet','list',project,'package','--vulnerable','--include-transitive','--format','json','--no-restore'))
     write(version+'-audit.json',audit)
@@ -357,6 +362,12 @@ public class Tests {
     xml,=(d/'green').rglob('*.xml')
     shutil.copy(xml,out/(version+'-coverage.xml'))
     cov=ET.parse(xml).getroot()
+    def production(doc):
+        require(doc.find(".//package[@name='Lib']//class[@name='Calc']") is not None,'missing production module')
+    production(cov)
+    changed=ET.fromstring(ET.tostring(cov))
+    changed.find('packages').clear()
+    rejects(production,changed)
     for kind in ['lines','branches']:
         rate=int(cov.attrib[kind+'-covered'])/int(cov.attrib[kind+'-valid'])
         gate(rate,1,1)
@@ -504,7 +515,7 @@ def lifecycle():
         versions=json.loads((out/(tool+'-versions.json')).read_bytes())['versions']
         latest=max((v for v in versions if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',v)),key=lambda v:tuple(map(int,v.split('.'))))
         data[tool]=dict(latestStable=latest,metadata={})
-        for version in sorted({current,latest}|({'10.1.1'} if tool=='coverlet.mtp' else set())):
+        for version in sorted({current,latest}|({'6.0.0'} if tool=='cyclonedx' else set())|({'10.1.1'} if tool=='coverlet.mtp' else set())):
             url='https://api.nuget.org/v3/registration5-gz-semver2/'+tool+'/'+version+'.json'
             fetch(url,root/'registration')
             reg=feed(root/'registration')
@@ -518,32 +529,51 @@ def lifecycle():
 
 check('lifecycle',lifecycle)
 
-def alternative():
-    # NuGet catalog preflight 51575128740. Apache-2.0 v6.3.2.
+def alternative(version):
+    # Isolated alternatives from the static review in 51575982016.
     global out,inventory,tools
     previous=(out,inventory,tools)
-    out=out/'candidate'
+    out=out/('candidate-'+version)
     out.mkdir()
     inventory={}
-    tools=root/'newtools'
+    tools=root/('tools-'+version)
     try:
-        folder=root/'newfeed'
+        folder=root/('feed-'+version)
         folder.mkdir()
-        pkg=folder/'cyclonedx.6.3.2.nupkg'
-        fetch('https://api.nuget.org/v3-flatcontainer/cyclonedx/6.3.2/'+pkg.name,pkg)
-        require(base64.b64decode('g+Xna2tAlyUcf2rIzl8XWS1DP9urXFEcF+P36EdQcUj9OPo6iGzJg7mOAjn2jyz56YkwyevyLGwQlVwleKbI1g==').hex()==digest(pkg,'sha512'),'candidate catalog hash mismatch')
+        pkg=folder/f'cyclonedx.{version}.nupkg'
+        meta=json.loads((previous[0]/'lifecycle.json').read_text())['cyclonedx']['metadata'][version]
+        require(meta['listed'] and not meta['deprecation'] and meta['license']=='Apache-2.0','lifecycle not verified')
+        fetch('https://api.nuget.org/v3-flatcontainer/cyclonedx/'+version+'/'+pkg.name,pkg)
+        expected={'6.0.0':'d1ab94ecb2db5bf91d7f270512978f833f44eba2c2def62e4261d66f8b2a43006e0faf0e7c0a1ff89ab3bce2045a1ef79da1dd692301618f44259a08ae0ef9af',
+                  '6.3.2':base64.b64decode('g+Xna2tAlyUcf2rIzl8XWS1DP9urXFEcF+P36EdQcUj9OPo6iGzJg7mOAjn2jyz56YkwyevyLGwQlVwleKbI1g==').hex()}
+        require(expected[version]==base64.b64decode(meta['hash']).hex()==digest(pkg,'sha512'),'candidate catalog hash mismatch')
         inspect(pkg)
         with zipfile.ZipFile(pkg) as archive:
             for n in archive.namelist():
                 if n.endswith('.runtimeconfig.json'):
                     write(n.replace('/','-'),json.loads(archive.read(n)))
         graph=bundle(True)
-        terms={k:v['license'] for k,v in inventory.items() if v['license'] not in ('MIT','Apache-2.0')}
+        # Two reviewed embedded MIT texts. Exact key AND license digest required.
+        allowed={'Json.More.Net/1.9.0':'9cbf3bb21776b2444c1efd5f3026966c3708527f7452207330e5136d7adcda93',
+                 'JsonPointer.Net/3.0.3':'9cbf3bb21776b2444c1efd5f3026966c3708527f7452207330e5136d7adcda93',
+                 'System.Security.Cryptography.ProtectedData/4.4.0':'d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b'}
+        terms={}
+        for k,v in inventory.items():
+            if v['license'] in ('MIT','Apache-2.0'):
+                continue
+            if k in allowed and any(digest(out/file)==allowed[k] for name,file in v['notices']):
+                continue
+            terms[k]=v['license']
         write('unapproved-terms.json',terms)
         require(not terms,'candidate blocked before install by '+str(sorted(terms)))
+        require(version=='6.0.0','6.3.2 execution blocked')
         private=root/'candidate.config'
         private.write_text(f'<configuration><packageSources><clear/><add key="verified" value="{folder}"/></packageSources></configuration>')
-        run('dotnet','tool','install','CycloneDX','--version','6.3.2','--tool-path',tools,'--configfile',private)
+        run('dotnet','tool','install','CycloneDX','--version',version,'--tool-path',tools,'--configfile',private)
+        with zipfile.ZipFile(pkg) as archive:
+            installed=[x for x in tools.rglob('*.dll') if x.name.lower()=='cyclonedx.dll']
+            require(installed and all(any(archive.read(n)==x.read_bytes() for n in archive.namelist() if n.endswith('/'+x.name)) for x in installed),'installed CLI differs')
+            write('installed.json',{str(x):digest(x) for x in installed})
         run(tools/'dotnet-CycloneDX','--version')
         graphs={}
         for v in ['8.0.0','10.1.1']:
@@ -561,7 +591,8 @@ def alternative():
     finally:
         out,inventory,tools=previous
 
-check('alternative-6.3.2',alternative)
+for candidate in ('6.3.2','6.0.0'):
+    check('alternative-'+candidate,lambda:alternative(candidate))
 
 def compare_releases():
     # Static archive review only. No restoration, installation or execution.

@@ -14,3 +14,8 @@ The isolated fixture checkout now selects DevOps d378ec752b74cd8064760f4042961e1
 Final fixture target for this checkpoint is af07228dc00e81fc30779e81da447e061b601d7a. Replay the central suite, duplicated-file rejection and strict consolidation against failed native builds. The earlier d378ec7 run 51278234514 verified two CS1030 warnings, CS0246 and NU1101. Download and inspect current-attempt isolated-reporting-builds before sign-off.
 
 Codex owns the disconnected integration checkpoint. The disposable native project compiles the exact Forge and Good Looks sources, links the DbOps synthetic connection and uses the TestOps friend test assembly for a recording transport. Check the disconnected-catalog run for seed, replay, drift, tenant isolation, generated field security and typed response validation. No workflow adoption or live provider use.
+
+
+## R01 isolated suitability · #6
+
+Codex interactive, owner-authorized disposable verification only. [Review response](docs/r01-review/review.md) and [consumer plan](docs/r01-review/strict.md). Independent acceptance outstanding. Keep Templates #33 and TestOps #13 gated. Inspect #6 and Governance #90 for the final run identifiers and digests. Do not adopt these workflows. Roll back by leaving this branch unused.

@@ -12,3 +12,8 @@ Unified engineering and knowledge reporting merged in #34 at 4aaca7743e2fdf59beb
 ## Reporting #6
 
 Isolated regression job reads DevOps PR 84 candidate parser only. Exercise multiple assemblies, duplicate displays, parameters, delays, skips and negative mutations. Production pins unchanged.
+
+
+## R01 isolated suitability · #6
+
+Codex interactive, owner-authorized disposable verification only. [Review response](docs/r01-review/review.md) and [consumer plan](docs/r01-review/strict.md). Independent acceptance outstanding. Keep Templates #33 and TestOps #13 gated. Inspect #6 and Governance #90 for the final run identifiers and digests. Do not adopt these workflows. Roll back by leaving this branch unused.
