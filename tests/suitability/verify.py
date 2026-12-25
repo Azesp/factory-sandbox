@@ -552,7 +552,13 @@ def alternative(version):
             for n in archive.namelist():
                 if n.endswith('.runtimeconfig.json'):
                     write(n.replace('/','-'),json.loads(archive.read(n)))
-        graph=bundle(True)
+        # Preserve the advisory failure even when rights screening also blocks.
+        security_error=None
+        try:
+            graph=bundle(True)
+        except ValueError as error:
+            security_error=str(error)
+            write('security-block.json',dict(reason=security_error))
         # Two reviewed embedded MIT texts. Exact key AND license digest required.
         allowed={'Json.More.Net/1.9.0':'9cbf3bb21776b2444c1efd5f3026966c3708527f7452207330e5136d7adcda93',
                  'JsonPointer.Net/3.0.3':'9cbf3bb21776b2444c1efd5f3026966c3708527f7452207330e5136d7adcda93',
@@ -565,6 +571,8 @@ def alternative(version):
                 continue
             terms[k]=v['license']
         write('unapproved-terms.json',terms)
+        write('preflight.json',dict(version=version,securityError=security_error,unapprovedTerms=terms,installAllowed=not security_error and not terms and version=='6.0.0'))
+        require(security_error is None,security_error)
         require(not terms,'candidate blocked before install by '+str(sorted(terms)))
         require(version=='6.0.0','6.3.2 execution blocked')
         private=root/'candidate.config'
@@ -692,7 +700,9 @@ def reconcile():
     for v in ['8.0.0','10.1.1']:
         required.extend(v+'-'+f for f in ['lock.json','green.json','red.json','bom.json','audit.json','coverage.xml'])
     manifest={str(p.relative_to(out)):digest(p) for p in out.rglob('*') if p.is_file() and p.name!='results.json'}
-    required.extend(['target-advisories.json','replay.json'])
+    required.extend(['target-advisories.json','replay.json','release-comparison.json','release-archives.json'])
+    for candidate in ('6.0.0','6.3.2'):
+        required.extend('candidate-'+candidate+'/'+f for f in ['preflight.json','packages.json','target-libraries.json','target-advisories.json','cli-matches.json'])
     for v in ('8.0.0','10.1.1'):
         required.extend(v+'-'+k for k in ['assemblies.json','host.log','green.trx','red.trx','regression.trx','regression.xml','distribution.json'])
     require(all(k in manifest for k in required),'required evidence missing')
