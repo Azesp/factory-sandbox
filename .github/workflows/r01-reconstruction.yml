@@ -1,0 +1,218 @@
+name: R01 reconstruction
+on:
+  push:
+    branches: [ci/6-testops13-suitability]
+    paths: ['.github/workflows/r01-reconstruction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    if: github.repository == 'Azesp/factory-sandbox' && github.ref == 'refs/heads/ci/6-testops13-suitability'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - name: Rebuild immutable action distributions
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TOOL_CACHE/node/24.22.3/x64/bin:$PATH"
+          test "$(node --version)" = v24.22.3
+          export npm_config_engine_strict=true
+          python3 -I - <<'PYTHON'
+          """Rebuild only. Never execute an action entry or lifecycle script."""
+          import os, json, sys, hashlib, subprocess, re, csv, shutil
+          from pathlib import Path
+          
+          root = Path.cwd()
+          dest = root/'evidence'
+          dest.mkdir()
+          gov = '05ab797f9740a4155999f44cb06e998bdcc165fc'
+          results = dict(head=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'],
+                         attempt=os.environ['GITHUB_RUN_ATTEMPT'], governance=gov, accepted=False)
+          def save(name,obj):
+              (dest/name).write_text(json.dumps(obj,sort_keys=True))
+          def call(*cmd,cwd=root):
+              p=subprocess.run(cmd,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=300)
+              with (dest/'build.log').open('a') as log:
+                  log.write(' '.join(map(str,cmd))+'\n'+p.stdout+'\nexit '+str(p.returncode)+'\n')
+              if p.returncode:
+                  raise ValueError(p.stdout[-450:])
+              return p.stdout.strip()
+          def require(ok,why):
+              if not ok:
+                  raise ValueError(why)
+          def sha(file):
+              return hashlib.sha256(file.read_bytes()).hexdigest()
+          def refused(fn,*args):
+              try:
+                  fn(*args)
+              except (ValueError,KeyError):
+                  return
+              raise ValueError('mutation accepted')
+          save('results.json',results)
+          for path in ['scripts/replay_r01_setup.py','scripts/verify_r01_setup.py','scripts/r01_modules.py','scripts/test-r01-modules.py','planning/assessments/R01-entry-points.tsv','planning/assessments/R01-emitted-packages.tsv']:
+              Path(path).parent.mkdir(exist_ok=True,parents=True)
+              call('curl','-fsS','--retry','2','https://raw.githubusercontent.com/Azesp/azesp-governance/'+gov+'/'+path,'-o',path)
+              shutil.copy(path,dest)
+          sys.path.insert(0,str(root/'scripts'))
+          import r01_modules as mod
+          results['tests']=call('python3','-B','scripts/test-r01-modules.py')
+          results['versions']=[call('node','-v'),call('npm','-v')]
+          results['compilerHost']={k:sha(Path(shutil.which(k)).resolve()) for k in ['node','npm']}
+          inputs={'checkout':['src/main.ts'],'adopted-checkout':['lib/main.js'],
+                  'setup-dotnet':['src/setup-dotnet.ts','src/cache-save.ts'],
+                  'upload-artifact':['src/upload/index.ts','src/merge/index.ts'],
+                  'download-artifact':['src/download-artifact.ts']}
+          known=list(csv.DictReader((dest/'R01-entry-points.tsv').open(),delimiter='\t'))
+          membership=list(csv.DictReader((dest/'R01-emitted-packages.tsv').open(),delimiter='\t'))
+          def rebuild(action,label,commit,entries):
+              src=root/label
+              build=root/('build-'+label)
+              build.mkdir()
+              call('git','init','-q',label)
+              call('git','fetch','--no-tags','--depth=1','https://github.com/actions/'+action+'.git',commit,cwd=src)
+              require(call('git','rev-parse','FETCH_HEAD',cwd=src)==commit,'revision drift')
+              call('git','archive','-o',root/'src.tar',commit,cwd=src)
+              call('tar','-xf',root/'src.tar','-C',build)
+              lock=json.loads((build/'package-lock.json').read_bytes())['packages']
+              pkgs={}
+              for k,v in lock.items():
+                  if not k:continue
+                  require(v['resolved'].startswith('https://registry.npmjs.org/') and v['integrity'],'unverified archive')
+                  n=v.get('name',k.split('node_modules/')[-1])
+                  pkgs.setdefault(n,[]).append(v['version'])
+              save(label+'-lock.json',lock)
+              save(label+'-query.json',pkgs)
+              call('curl','-fsS','--retry','2','-H','Content-Type: application/json','--data-binary','@'+str(dest/(label+'-query.json')),'https://registry.npmjs.org/-/npm/v1/security/advisories/bulk','-o',dest/(label+'-advisories.json'))
+              require(isinstance(json.loads((dest/(label+'-advisories.json')).read_bytes()),dict),'malformed advisory response')
+              call('npm','ci','--ignore-scripts','--no-audit','--no-fund',cwd=build)
+              inventory={}
+              for k,v in lock.items():
+                  if not k:continue
+                  p=build/k
+                  require(p.resolve().is_relative_to(build),'outside fixture')
+                  if not p.is_dir():
+                      inventory[k]=dict(omitted=True)
+                      continue
+                  meta=json.loads((p/'package.json').read_bytes())
+                  require(meta['version']==v['version'],'installed version drift')
+                  notices={f.name:sha(f) for f in p.iterdir() if f.is_file() and not f.is_symlink() and re.match('license|licence|notice|copyright|third.party',f.name,re.I)}
+                  inventory[k]=dict(name=meta['name'],version=meta['version'],license=meta.get('license'),notices=notices)
+              save(label+'-rights.json',inventory)
+              if label=='adopted-checkout':
+                  call('node_modules/.bin/tsc',cwd=build)
+              for entry,source in zip(entries,inputs.get(label,inputs[action]),strict=True):
+                  call('node_modules/.bin/ncc','build',source,'-C','-o','out/'+entry,'--stats-out',entry+'.json',cwd=build)
+              rows=list(mod.inspect(root,label,commit,entries))
+              for row in rows:
+                  ref=next(v for v in known if v['action']==label and v['entry']==row['entry'])
+                  for field in ['comparison','sha256','commit','ncc','typescript']:
+                      require(ref[field]==row[field],field+' drift')
+                  expected=sorted(x['package'] for x in membership if ref['id'] in x['entries'].split(','))
+                  require(expected==row['packages'],'module membership drift')
+                  row['id']=ref['id']
+                  path=build/'out'/row['entry']/'index.js'
+                  row['rebuilt']=sha(path)
+                  refused(mod.comparison,path.read_bytes(),path.read_bytes()+b'!')
+                  stats=json.loads((build/(row['entry']+'.json')).read_bytes())
+                  ident=row['id']
+                  raw=path.read_bytes()
+                  origin='dist/'+('' if row['entry']=='root' else row['entry']+'/')+'index.js'
+                  original=subprocess.check_output(['git','cat-file','blob',commit+':'+origin],cwd=src)
+                  cr=[m.start() for m in re.finditer(b'\r\n',raw)] if row['comparison']!='exact' else []
+                  recovered=bytearray(original[:-1] if row['comparison']=='CRLF+final-LF' else original)
+                  for offset in cr:
+                      recovered.insert(offset,13)
+                  require(bytes(recovered)==raw,'irreversible diff')
+                  save(ident+'-delta.json',dict(path=origin,insertCR=cr,dropLastLF=row['comparison']=='CRLF+final-LF',rebuilt=sha(path),original=row['sha256']))
+                  shutil.copyfile(build/(row['entry']+'.json'),dest/(ident+'-stats.json'))
+                  installed={}
+                  for name in mod.walk(stats['chunks'][0]):
+                      if not name.startswith('./node_modules/'): continue
+                      rel=name[2:].split(' + ',1)[0]
+                      prefix,tail=rel.rsplit('node_modules/',1)
+                      key=prefix+'node_modules/'+'/'.join(tail.split('/')[:2 if tail.startswith('@') else 1])
+                      installed[name]=[key,lock[key]['integrity']]
+                      if key.endswith('/buffers') and rel.endswith('/index.js'):
+                          data=(build/rel).read_bytes()
+                          save(ident+'-buffers.json',dict(source=sha(build/rel),original=original.replace(b'\r\n',b'\n').count(data.strip().replace(b'\r\n',b'\n')),rebuilt=raw.replace(b'\r\n',b'\n').count(data.strip().replace(b'\r\n',b'\n'))))
+                  save(ident+'-paths.json',installed)
+                  chunk=stats['chunks'][0]
+                  chunk['modules'].append(dict(name='external "unresolved-dynamic-import"'))
+                  refused(mod.emitted,stats,lock)
+                  chunk['modules']=[]
+                  refused(mod.emitted,stats,lock)
+                  if ref['id']=='E12':
+                      require(not any(x.startswith(('cross-spawn@','package-json-from-dist@')) for x in expected),'E12 change')
+              return rows
+          for action,(old,new,entries) in mod.ACTIONS.items():
+              for label,rev in [('adopted-'+action,old),(action,new)]:
+                  try:
+                      results[label]=rebuild(action,label,rev,entries)
+                      print(label,'rebuilt',flush=True)
+                  except Exception as e:
+                      results[label]=dict(error=str(e)[:450])
+                      print(label,str(e)[:250],flush=True)
+                  save('results.json',results)
+          def rights(record):
+              grant=record.get('license')
+              require(isinstance(grant,str) and grant.strip() and grant not in ('UNKNOWN','UNLICENSED'),'unidentified grant')
+              if record.get('name')=='@protobuf-ts/runtime':
+                  require(set(grant.replace('(','').replace(')','').split(' AND '))=={'Apache-2.0','BSD-3-Clause'},'incomplete composite')
+          def notices(label):
+              installed=json.loads((dest/(label+'-rights.json')).read_bytes())
+              findings=[]
+              for path,row in installed.items():
+                  if row.get('omitted'):
+                      findings.append([path,'not installed on linux'])
+                      continue
+                  try:
+                      rights(row)
+                  except ValueError as error:
+                      findings.append([path,str(error)])
+                  if not row['notices']:
+                      findings.append([path,'manual notice review required'])
+              save(label+'-rights-gaps.json',findings)
+              return installed
+          
+          def scope():
+              for name in mod.ACTIONS:
+                  for label in [name,'adopted-'+name]:
+                      require(isinstance(results.get(label),list),label+' not rebuilt')
+                      records=notices(label)
+                      if name.endswith('artifact'):
+                          buf=next(r for r in records.values() if r.get('name')=='buffers' and r['version']=='0.1.1')
+                          refused(rights,buf)
+                          composite=next(r for r in records.values() if r.get('name')=='@protobuf-ts/runtime')
+                          rights(composite)
+                          refused(rights,dict(composite,license='Apache-2.0'))
+                          require(all('buffers@0.1.1' in row['packages'] for row in results[label]),'buffers disposition changed')
+                      def feed(path):
+                          require(path.is_file() and isinstance(json.loads(path.read_bytes()),dict) and path.stat().st_size>2,'missing advisory data')
+                      feed(dest/(label+'-advisories.json'))
+                      refused(feed,dest/'absent.json')
+              script=root/'audit.cjs'
+              script.write_text("const fs=require('node:fs'),semver=require('module').createRequire(process.argv[3])('semver'), assert=require('assert/strict')\nconst read=n=>JSON.parse(fs.readFileSync(n+'.json'))\nconst report=read('results'), matrix={}, findings={}\nfor(const [label,rows] of Object.entries(report)){\n if(!Array.isArray(rows)||label=='versions')continue\n const lock=read(label+'-lock'),feed=read(label+'-advisories'),rights=read(label+'-rights')\n const packages={},matches={}\n for(const [path,v] of Object.entries(lock)){\n  if(!path)continue\n  const name=v.name||path.split('node_modules/').pop(),spec=name+'@'+v.version\n  const entries=rows.filter(r=>r.packages.includes(spec)).map(r=>r.id)\n  const notice=rights[path]\n  packages[path]={spec,entries,dev:!!v.dev,license:notice.license||v.license||null,notices:notice.notices,omitted:notice.omitted,integrity:v.integrity,resolved:v.resolved}\n  for(const a of feed[name]||[]){\n   assert(semver.validRange(a.vulnerable_versions))\n   if(!semver.satisfies(v.version,a.vulnerable_versions))continue\n   const id=spec+'/'+a.id\n   const prev=matches[id]\n   matches[id]={spec,entries,dev:!!v.dev&&(prev?.dev??true),severity:a.severity,url:a.url,range:a.vulnerable_versions,disposition:entries.length?'block emitted':'retain build or non-emitted lock review'}\n  }\n }\n const count=items=>['critical','high'].map(s=>items.filter(a=>a.severity==s).length)\n console.log(label,'lock',count(Object.values(matches).filter(a=>!a.dev)),'all',count(Object.values(matches)),'entries',rows.map(r=>[r.id,count(Object.values(matches).filter(a=>a.entries.includes(r.id))),r.comparison]))\n matrix[label]=packages;findings[label]=matches\n}\nfs.writeFileSync('rights-matrix.json',JSON.stringify(matrix))\nfs.writeFileSync('advisory-matrix.json',JSON.stringify(findings,null,2))\n")
+              call('node',script,'--',str(Path(shutil.which('npm')).resolve()),cwd=dest)
+              return dict(missingAdvisoryRejected=True,missingGrantRejected=True,partialCompositeRejected=True)
+          try:
+              results['policyTests']=scope()
+          except Exception as exc:
+              results['policyTests']=dict(error=str(exc)[:420])
+          print(results['policyTests'])
+          save('results.json',results)
+          
+          sys.exit('Review required. No adoption authority.')
+          PYTHON
+      - name: Export evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          (cd evidence && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../manifest)
+          mv manifest evidence/SHA256SUMS
+          zip -qr evidence.zip evidence
+          sha256sum evidence.zip
+          base64 -w 3000 evidence.zip | sed 's/^/R01ZIP /'
