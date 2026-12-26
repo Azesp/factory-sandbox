@@ -1,0 +1,70 @@
+name: R01 signatures
+on:
+  push:
+    branches: [ci/6-testops13-suitability]
+    paths: [".github/workflows/r01-signatures.yml"]
+permissions:
+  contents: read
+jobs:
+  replay:
+    if: github.repository == 'Azesp/factory-sandbox'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Verify immutable inputs
+        run: |
+          python3 -I - <<'PY'
+          import subprocess as sp, hashlib, json, re, os, pathlib, concurrent.futures
+          from pathlib import Path
+          out=Path('evidence')
+          out.mkdir()
+          def get(url,file):
+              sp.run(['curl','-fsS','--retry','3',url,'-o',file],check=True)
+          def sha(data,algo='sha256'):
+              return hashlib.new(algo,data).hexdigest()
+          def save(name,value):
+              (out/name).write_text(json.dumps(value,sort_keys=True,indent=2))
+          save('identity.json',{k:os.environ['GITHUB_'+k] for k in ['SHA','RUN_ID','RUN_ATTEMPT','REPOSITORY']})
+          sdk='10.0.405'
+          get('https://builds.dotnet.microsoft.com/dotnet/Sdk/'+sdk+'/dotnet-sdk-'+sdk+'-linux-x64.tar.gz','sdk.tgz')
+          with open('sdk.tgz','rb') as f:
+              digest=hashlib.file_digest(f,'sha512').hexdigest()
+          if digest!='04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5': raise ValueError('sdk')
+          Path('sdk').mkdir()
+          sp.run(['tar','xzf','sdk.tgz','-C','sdk'],check=True)
+          os.environ['DOTNET_ROOT']=str(Path('sdk').resolve())
+          def dot(*args):
+              return sp.check_output(['sdk/dotnet',*args],text=True,stderr=sp.STDOUT)
+          (out/'sdk.txt').write_text(digest+'\n'+dot('--info'))
+          if dot('--version').strip()!=sdk: raise ValueError('version')
+          def verify(key):
+              n,v=key.lower().split('/')
+              file=n+'.'+v+'.nupkg'
+              get('https://api.nuget.org/v3-flatcontainer/'+n+'/'+v+'/'+file,file)
+              data=Path(file).read_bytes()
+              proof=dot('nuget','verify',file,'--all','--verbosity','detailed')
+              (out/(file+'.txt')).write_text(proof)
+              if proof.count('Successfully verified package ')!=1 or 'Signature type: Repository' not in proof or 'NuGet.org Repository by Microsoft' not in proof or re.search('^error:',proof,re.M|re.I): raise ValueError(key)
+              return key,[sha(data),sha(data,'sha512'),re.findall(r'^Owners: (.+)$',proof,re.M)]
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:
+              records=dict(pool.map(verify,'CycloneDX.Core/8.0.0 CycloneDX/5.2.0 JetBrains.Annotations/2021.2.0 Json.More.Net/1.9.0 JsonPointer.Net/3.0.3 JsonSchema.Net/5.3.1 Microsoft.ApplicationInsights/2.23.0 Microsoft.Bcl.AsyncInterfaces/6.0.0 Microsoft.Extensions.Configuration.Abstractions/10.0.1 Microsoft.Extensions.Configuration.Abstractions/10.0.14 Microsoft.Extensions.Configuration.FileExtensions/10.0.14 Microsoft.Extensions.Configuration.Json/10.0.14 Microsoft.Extensions.Configuration/10.0.1 Microsoft.Extensions.Configuration/10.0.14 Microsoft.Extensions.DependencyInjection.Abstractions/10.0.14 Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2 Microsoft.Extensions.DependencyInjection/10.0.14 Microsoft.Extensions.DependencyInjection/8.0.1 Microsoft.Extensions.FileProviders.Abstractions/10.0.14 Microsoft.Extensions.FileProviders.Physical/10.0.14 Microsoft.Extensions.FileSystemGlobbing/10.0.14 Microsoft.Extensions.Primitives/10.0.1 Microsoft.Extensions.Primitives/10.0.14 Microsoft.Testing.Extensions.Telemetry/2.5.3 Microsoft.Testing.Extensions.TrxReport.Abstractions/2.5.3 Microsoft.Testing.Extensions.TrxReport/2.5.3 Microsoft.Testing.Platform.MSBuild/2.5.3 Microsoft.Testing.Platform/2.5.3 Microsoft.Win32.Registry/5.0.0 Newtonsoft.Json/13.0.3 NuGet.Common/6.9.1 NuGet.Configuration/6.9.1 NuGet.DependencyResolver.Core/6.9.1 NuGet.Frameworks/6.9.1 NuGet.LibraryModel/6.9.1 NuGet.Packaging/6.9.1 NuGet.ProjectModel/6.9.1 NuGet.Protocol/6.9.1 NuGet.Versioning/6.9.1 System.Collections.Immutable/7.0.0 System.CommandLine/2.0.0-beta4.22272.1 System.Formats.Asn1/6.0.0 System.IO.Abstractions/21.0.2 System.Runtime.CompilerServices.Unsafe/6.0.0 System.Security.AccessControl/6.0.1 System.Security.Cryptography.Pkcs/6.0.4 System.Security.Cryptography.ProtectedData/4.4.0 System.Text.Encodings.Web/6.0.0 System.Text.Json/6.0.2 TestableIO.System.IO.Abstractions.Wrappers/21.0.2 TestableIO.System.IO.Abstractions/21.0.2 coverlet.MTP/10.1.1 coverlet.MTP/8.0.0 protobuf-net.Core/3.2.26 protobuf-net/3.2.26 xunit.analyzers/2.4.0 xunit.v3.assert/4.0.4 xunit.v3.common/4.0.4 xunit.v3.core.mtp-v2/4.0.4 xunit.v3.extensibility.core/4.0.4 xunit.v3.mtp-v2/4.0.4 xunit.v3.runner.common/4.0.4 xunit.v3.runner.inproc.console/4.0.4 xunit.v3/4.0.4'.split()))
+          save('records.json',records)
+          if len(records)!=64 or sha(json.dumps(records,sort_keys=True).encode())!='e33121724c9d73d042314b266ba865514deae52b9f114004c0c43fa8258c09ef': raise ValueError('tuple drift')
+          Path('bad.nupkg').write_bytes(Path('coverlet.mtp.10.1.1.nupkg').read_bytes()[:1000])
+          try: dot('nuget','verify','bad.nupkg','--all')
+          except sp.CalledProcessError as e: (out/'negative.txt').write_text(e.output)
+          else: raise ValueError('truncated archive')
+          print('64 fresh signature and tuple checks passed')
+          PY
+      - name: Export evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          (cd evidence && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../manifest)
+          mv manifest evidence/SHA256SUMS
+          zip -qr evidence.zip evidence
+          sha256sum evidence.zip
+          base64 -w 3000 evidence.zip | sed 's/^/R01ZIP /'
