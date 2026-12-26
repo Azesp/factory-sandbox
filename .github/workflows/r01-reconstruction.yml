@@ -53,9 +53,11 @@ jobs:
                   return
               raise ValueError('mutation accepted')
           save('results.json',results)
+          call("git","init","-q","gov")
+          call("git","-C","gov","fetch","--depth=1","--no-tags","https://github.com/Azesp/azesp-governance.git",gov)
           for path in ['scripts/replay_r01_setup.py','scripts/verify_r01_setup.py','scripts/r01_modules.py','scripts/test-r01-modules.py','planning/assessments/R01-entry-points.tsv','planning/assessments/R01-emitted-packages.tsv']:
               Path(path).parent.mkdir(exist_ok=True,parents=True)
-              call('curl','-fsS','--retry','2','https://raw.githubusercontent.com/Azesp/azesp-governance/'+gov+'/'+path,'-o',path)
+              Path(path).write_bytes(subprocess.check_output(['git','-C','gov','show',gov+':'+path]))
               shutil.copy(path,dest)
           sys.path.insert(0,str(root/'scripts'))
           import r01_modules as mod
