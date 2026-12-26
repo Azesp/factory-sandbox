@@ -47,17 +47,40 @@ jobs:
               data=Path(file).read_bytes()
               proof=dot('nuget','verify',file,'--all','--verbosity','detailed')
               (out/(file+'.txt')).write_text(proof)
-              if proof.count('Successfully verified package ')!=1 or 'Signature type: Repository' not in proof or 'NuGet.org Repository by Microsoft' not in proof or re.search('^error:',proof,re.M|re.I): raise ValueError(key)
-              return key,[sha(data),sha(data,'sha512'),re.findall(r'^Owners: (.+)$',proof,re.M)]
+              validate(proof,key)
+              return key,[sha(data),sha(data,'sha512'),re.findall(r'^Owners: (.+)('Successfully verified package ')!=1 or 'Signature type: Repository' not in proof or 'NuGet.org Repository by Microsoft' not in proof or re.search('^error:',proof,re.M|re.I): raise ValueError(key)
           with concurrent.futures.ThreadPoolExecutor(4) as pool:
               records=dict(pool.map(verify,'CycloneDX.Core/8.0.0 CycloneDX/5.2.0 JetBrains.Annotations/2021.2.0 Json.More.Net/1.9.0 JsonPointer.Net/3.0.3 JsonSchema.Net/5.3.1 Microsoft.ApplicationInsights/2.23.0 Microsoft.Bcl.AsyncInterfaces/6.0.0 Microsoft.Extensions.Configuration.Abstractions/10.0.1 Microsoft.Extensions.Configuration.Abstractions/10.0.14 Microsoft.Extensions.Configuration.FileExtensions/10.0.14 Microsoft.Extensions.Configuration.Json/10.0.14 Microsoft.Extensions.Configuration/10.0.1 Microsoft.Extensions.Configuration/10.0.14 Microsoft.Extensions.DependencyInjection.Abstractions/10.0.14 Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2 Microsoft.Extensions.DependencyInjection/10.0.14 Microsoft.Extensions.DependencyInjection/8.0.1 Microsoft.Extensions.FileProviders.Abstractions/10.0.14 Microsoft.Extensions.FileProviders.Physical/10.0.14 Microsoft.Extensions.FileSystemGlobbing/10.0.14 Microsoft.Extensions.Primitives/10.0.1 Microsoft.Extensions.Primitives/10.0.14 Microsoft.Testing.Extensions.Telemetry/2.5.3 Microsoft.Testing.Extensions.TrxReport.Abstractions/2.5.3 Microsoft.Testing.Extensions.TrxReport/2.5.3 Microsoft.Testing.Platform.MSBuild/2.5.3 Microsoft.Testing.Platform/2.5.3 Microsoft.Win32.Registry/5.0.0 Newtonsoft.Json/13.0.3 NuGet.Common/6.9.1 NuGet.Configuration/6.9.1 NuGet.DependencyResolver.Core/6.9.1 NuGet.Frameworks/6.9.1 NuGet.LibraryModel/6.9.1 NuGet.Packaging/6.9.1 NuGet.ProjectModel/6.9.1 NuGet.Protocol/6.9.1 NuGet.Versioning/6.9.1 System.Collections.Immutable/7.0.0 System.CommandLine/2.0.0-beta4.22272.1 System.Formats.Asn1/6.0.0 System.IO.Abstractions/21.0.2 System.Runtime.CompilerServices.Unsafe/6.0.0 System.Security.AccessControl/6.0.1 System.Security.Cryptography.Pkcs/6.0.4 System.Security.Cryptography.ProtectedData/4.4.0 System.Text.Encodings.Web/6.0.0 System.Text.Json/6.0.2 TestableIO.System.IO.Abstractions.Wrappers/21.0.2 TestableIO.System.IO.Abstractions/21.0.2 coverlet.MTP/10.1.1 coverlet.MTP/8.0.0 protobuf-net.Core/3.2.26 protobuf-net/3.2.26 xunit.analyzers/2.4.0 xunit.v3.assert/4.0.4 xunit.v3.common/4.0.4 xunit.v3.core.mtp-v2/4.0.4 xunit.v3.extensibility.core/4.0.4 xunit.v3.mtp-v2/4.0.4 xunit.v3.runner.common/4.0.4 xunit.v3.runner.inproc.console/4.0.4 xunit.v3/4.0.4'.split()))
           save('records.json',records)
           if len(records)!=64 or sha(json.dumps(records,sort_keys=True).encode())!='e33121724c9d73d042314b266ba865514deae52b9f114004c0c43fa8258c09ef': raise ValueError('tuple drift')
           Path('bad.nupkg').write_bytes(Path('coverlet.mtp.10.1.1.nupkg').read_bytes()[:1000])
-          try: dot('nuget','verify','bad.nupkg','--all')
-          except sp.CalledProcessError as e: (out/'negative.txt').write_text(e.output)
-          else: raise ValueError('truncated archive')
+          try: proof=dot('nuget','verify','bad.nupkg','--all','--verbosity','detailed')
+          except sp.CalledProcessError as e: proof=e.output
+          (out/'negative.txt').write_text(proof)
+          try: validate(proof,'bad')
+          except ValueError: pass
+          else: raise ValueError('accepted truncated archive')
           print('64 fresh signature and tuple checks passed')
+          import tarfile,difflib
+          get('https://api.nuget.org/v3-flatcontainer/cyclonedx/index.json',out/'cyclonedx.json')
+          get('https://api.nuget.org/v3-flatcontainer/coverlet.mtp/index.json',out/'coverlet.json')
+          rev='1b745ee35d33eb166e15ef1866073a07c6d7de87'
+          get('https://registry.npmjs.org/buffers/-/buffers-0.1.1.tgz','buffers.tgz')
+          if sha(Path('buffers.tgz').read_bytes())!='f8de49c60e467005182d9687b5d87775bbcec6385ac63220b7741327441deb6d': raise ValueError('archive')
+          sp.run(['git','init','-q','history'],check=True)
+          def git(*args): return sp.check_output(['git','-C','history',*args])
+          git('fetch','--no-tags','https://github.com/bitpay/node-buffers.git',rev)
+          (out/'history.txt').write_bytes(git('log','--format=%H %aI %an %s','--name-status',rev))
+          rows={}
+          with tarfile.open('buffers.tgz') as t:
+              for m in t:
+                  if not m.isfile(): continue
+                  path=m.name.split('/',1)[1]
+                  a=t.extractfile(m).read()
+                  b=git('show',rev+':'+path)
+                  rows[path]=dict(npm=sha(a),grant=sha(b),parent=sha(git('show',rev+'^:'+path)),diff=list(difflib.unified_diff(a.decode().splitlines(True),b.decode().splitlines(True),n=1)))
+                  save('comparison.json',rows)
+          if len(rows)!=6 or any(r['npm']!=r['grant'] for k,r in rows.items() if k.endswith('.js')): raise ValueError('source mismatch')
           PY
       - name: Export evidence
         if: always()
