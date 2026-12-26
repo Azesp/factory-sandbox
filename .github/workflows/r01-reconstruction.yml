@@ -10,8 +10,13 @@ jobs:
   rebuild:
     if: github.repository == 'Azesp/factory-sandbox' && github.ref == 'refs/heads/ci/6-testops13-suitability'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        lock: [checkout, adopted-checkout, setup-dotnet, adopted-setup-dotnet, upload-artifact, adopted-upload-artifact, download-artifact, adopted-download-artifact]
     timeout-minutes: 30
     env:
+      LOCK: ${{ matrix.lock }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
     steps:
@@ -142,6 +147,11 @@ jobs:
                           data=(build/rel).read_bytes()
                           save(ident+'-buffers.json',dict(source=sha(build/rel),original=original.replace(b'\r\n',b'\n').count(data.strip().replace(b'\r\n',b'\n')),rebuilt=raw.replace(b'\r\n',b'\n').count(data.strip().replace(b'\r\n',b'\n'))))
                   save(ident+'-paths.json',installed)
+                  def same_paths(sample):
+                      require(set(mod.walk(sample))==set(mod.walk(stats['chunks'][0])),'changed module')
+                  changed=json.loads(json.dumps(stats['chunks'][0]))
+                  changed['modules'].append(dict(name='./node_modules/unknown/index.js'))
+                  refused(same_paths,changed)
                   chunk=stats['chunks'][0]
                   chunk['modules'].append(dict(name='external "unresolved-dynamic-import"'))
                   refused(mod.emitted,stats,lock)
@@ -152,6 +162,7 @@ jobs:
               return rows
           for action,(old,new,entries) in mod.ACTIONS.items():
               for label,rev in [('adopted-'+action,old),(action,new)]:
+                  if label!=os.environ['LOCK']: continue
                   try:
                       results[label]=rebuild(action,label,rev,entries)
                       print(label,'rebuilt',flush=True)
@@ -183,6 +194,7 @@ jobs:
           def scope():
               for name in mod.ACTIONS:
                   for label in [name,'adopted-'+name]:
+                      if label!=os.environ['LOCK']: continue
                       require(isinstance(results.get(label),list),label+' not rebuilt')
                       records=notices(label)
                       if name.endswith('artifact'):
@@ -197,7 +209,7 @@ jobs:
                       feed(dest/(label+'-advisories.json'))
                       refused(feed,dest/'absent.json')
               script=root/'audit.cjs'
-              script.write_text("const fs=require('node:fs'),semver=require('module').createRequire(process.argv[3])('semver'), assert=require('assert/strict')\nconst read=n=>JSON.parse(fs.readFileSync(n+'.json'))\nconst report=read('results'), matrix={}, findings={}\nfor(const [label,rows] of Object.entries(report)){\n if(!Array.isArray(rows)||label=='versions')continue\n const lock=read(label+'-lock'),feed=read(label+'-advisories'),rights=read(label+'-rights')\n const packages={},matches={}\n for(const [path,v] of Object.entries(lock)){\n  if(!path)continue\n  const name=v.name||path.split('node_modules/').pop(),spec=name+'@'+v.version\n  const entries=rows.filter(r=>r.packages.includes(spec)).map(r=>r.id)\n  const notice=rights[path]\n  packages[path]={spec,entries,dev:!!v.dev,license:notice.license||v.license||null,notices:notice.notices,omitted:notice.omitted,integrity:v.integrity,resolved:v.resolved}\n  for(const a of feed[name]||[]){\n   assert(semver.validRange(a.vulnerable_versions))\n   if(!semver.satisfies(v.version,a.vulnerable_versions))continue\n   const id=spec+'/'+a.id\n   const prev=matches[id]\n   matches[id]={spec,entries,dev:!!v.dev&&(prev?.dev??true),severity:a.severity,url:a.url,range:a.vulnerable_versions,disposition:entries.length?'block emitted':'retain build or non-emitted lock review'}\n  }\n }\n const count=items=>['critical','high'].map(s=>items.filter(a=>a.severity==s).length)\n console.log(label,'lock',count(Object.values(matches).filter(a=>!a.dev)),'all',count(Object.values(matches)),'entries',rows.map(r=>[r.id,count(Object.values(matches).filter(a=>a.entries.includes(r.id))),r.comparison]))\n matrix[label]=packages;findings[label]=matches\n}\nfs.writeFileSync('rights-matrix.json',JSON.stringify(matrix))\nfs.writeFileSync('advisory-matrix.json',JSON.stringify(findings,null,2))\n")
+              script.write_text("const fs=require('node:fs'),semver=require('module').createRequire(process.argv[3])('semver'), assert=require('assert/strict')\nconst read=n=>JSON.parse(fs.readFileSync(n+'.json'))\nconst report=read('results'), matrix={}, findings={}\nfor(const [label,rows] of Object.entries(report)){\n if(!Array.isArray(rows)||label=='versions')continue\n const lock=read(label+'-lock'),feed=read(label+'-advisories'),rights=read(label+'-rights')\n const paths=Object.fromEntries(rows.map(r=>[r.id,new Set(Object.values(read(r.id+'-paths')).map(x=>x[0]))]))\n assert.throws(()=>assert(semver.validRange('invalid!')))\n const packages={},matches={}\n for(const [path,v] of Object.entries(lock)){\n  if(!path)continue\n  const name=v.name||path.split('node_modules/').pop(),spec=name+'@'+v.version\n  const entries=rows.filter(r=>paths[r.id].has(path)).map(r=>r.id)\n  const notice=rights[path]\n  packages[path]={spec,entries,dev:!!v.dev,license:notice.license||v.license||null,notices:notice.notices,omitted:notice.omitted,integrity:v.integrity,resolved:v.resolved}\n  for(const a of feed[name]||[]){\n   assert(semver.validRange(a.vulnerable_versions))\n   if(!semver.satisfies(v.version,a.vulnerable_versions))continue\n   const id=spec+'/'+a.id\n   const prev=matches[id]\n   matches[id]={spec,paths:[...(prev?.paths||[]),path],entries:[...new Set([...(prev?.entries||[]),...entries])],dev:!!v.dev&&(prev?.dev??true),severity:a.severity,url:a.url,range:a.vulnerable_versions,disposition:(prev?.entries.length||entries.length)?'block emitted':'retain build or non-emitted lock review'}\n  }\n }\n const count=items=>['critical','high'].map(s=>items.filter(a=>a.severity==s).length)\n console.log(label,'lock',count(Object.values(matches).filter(a=>!a.dev)),'all',count(Object.values(matches)),'entries',rows.map(r=>[r.id,count(Object.values(matches).filter(a=>a.entries.includes(r.id))),r.comparison]))\n matrix[label]=packages;findings[label]=matches\n}\nfs.writeFileSync('rights-matrix.json',JSON.stringify(matrix))\nfs.writeFileSync('advisory-matrix.json',JSON.stringify(findings,null,2))\n")
               call('node',script,'--',str(Path(shutil.which('npm')).resolve()),cwd=dest)
               return dict(missingAdvisoryRejected=True,missingGrantRejected=True,partialCompositeRejected=True)
           try:
